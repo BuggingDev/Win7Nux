@@ -51,7 +51,9 @@ Gerekenler: CachyOS ya da başka bir Arch tabanlı sistem, KDE Plasma 6.6 veya �
 - **Görev Yöneticisi:** Windows 7 Görev Yöneticisi'nin kopyası
   [TuxManager7](https://github.com/BuggingDev/TuxManager7) (Tux Manager'ın çatalı): aynı altı sekme,
   menüler, sütunlar, yeşil grafikler. Ctrl+Shift+Esc, görev çubuğunun ve Başlat düğmesinin sağ tık
-  menüsü ve Ctrl+Alt+Del ekranı onu açar. Kaynaktan derlenir; her ayrıntının kaynağı
+  menüsü ve Ctrl+Alt+Del ekranı onu açar. Ctrl+Shift+L onu aynı Windows 7 görünümünde Windows 11
+  Görev Yöneticisi'nin düzenine geçirir; View > App Theme menüsü iki düzene de koyu tema verir.
+  Kaynaktan derlenir; her ayrıntının kaynağı
   [burada](https://github.com/BuggingDev/TuxManager7/blob/master/docs/windows7.md).
 - **Explorer (Bilgisayar penceresi):** Windows 7 Explorer'ının kopyası
   [Linux Explorer](https://github.com/BuggingDev/linux-explorer) (actuallyaridan'ın linux-explorer'ının
@@ -152,7 +154,9 @@ Requirements: CachyOS or another Arch-based system, KDE Plasma 6.6 or newer, x86
 - **Task Manager:** a copy of the Windows 7 Task Manager,
   [TuxManager7](https://github.com/BuggingDev/TuxManager7) (a fork of Tux Manager): the same six tabs,
   menus, columns and green graphs. Ctrl+Shift+Esc, the right-click menus of the taskbar and the Start
-  button, and the Ctrl+Alt+Del screen open it. Built from source; every detail has a
+  button, and the Ctrl+Alt+Del screen open it. Ctrl+Shift+L switches it to the layout of the
+  Windows 11 Task Manager in the same Windows 7 look, and View > App Theme gives both layouts a dark
+  theme. Built from source; every detail has a
   [source](https://github.com/BuggingDev/TuxManager7/blob/master/docs/windows7.md).
 - **Explorer (Computer window):** a copy of Windows 7's Explorer,
   [Linux Explorer](https://github.com/BuggingDev/linux-explorer) (a fork of actuallyaridan's

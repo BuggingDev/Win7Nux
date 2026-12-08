@@ -169,9 +169,12 @@ build_commit() { # name commit "extra cmake options" clean(0|1)
 #  - "Task Manager" in the Start button, taskbar and Ctrl+Alt+Del menus starts
 #    TuxManager7 instead of ksysguard, which Plasma 6 no longer has (Plasma's
 #    System Monitor while TuxManager7 is missing)
+#  - "Computer" in the Start menu opens Explorer on the Computer page instead
+#    of the file manager at / (which it still does while Explorer is missing)
 local_fixes() { # name
     local d=$STG/$1/usr/share/plasma/plasmoids/io.gitgud.wackyideas.SevenStart f
     local tm='command -v taskmgr >/dev/null \&\& kstart taskmgr || kstart plasma-systemmonitor'
+    local ex='command -v explorer >/dev/null \&\& kstart explorer || kde-open file:///'
     [ "$1" = aerothemeplasma ] && [ -d "$d" ] || return 0
     for f in "$d/contents/ui/main.qml" \
         "$STG/$1/usr/share/plasma/plasmoids/io.gitgud.wackyideas.seventasks/contents/ui/main.qml" \
@@ -187,6 +190,12 @@ local_fixes() { # name
     if [ -f "$f" ] && ! grep -q '"Games":1' "$f"; then
         sed -i 's|"Music":1,|"Music":1,"Games":1,|' "$f"
         grep -q '"Games":1' "$f" || log "local fix: SevenStart main.xml not patched (layout changed)"
+    fi
+    # The entry opens its executableString as a URL unless executeProgram is set
+    f=$d/contents/ui/SidePanelModels.qml
+    if [ -f "$f" ] && ! grep -q 'kstart explorer' "$f"; then
+        sed -i "/executableString: \"file:\/\/\/\.\",/,/executeProgram:/{s#\"file:///\.\",#\"$ex\",#;s#executeProgram: false#executeProgram: true#}" "$f"
+        grep -q 'kstart explorer' "$f" || log "local fix: SevenStart SidePanelModels.qml not patched (layout changed)"
     fi
     return 0
 }
@@ -291,21 +300,21 @@ if [ "$MODE" != --sync ]; then
 fi
 
 FAILED=()       # parts of the Windows 7 desktop
-APP_FAILED=()   # TuxManager7: the desktop works without it
-failed() { # name extra
-    if [ "$2" = qmake ]; then APP_FAILED+=("$1"); else FAILED+=("$1"); fi
+APP_FAILED=()   # programs (Task Manager, Explorer): the desktop works without them
+failed() { # name kind
+    if [ "$2" = app ]; then APP_FAILED+=("$1"); else FAILED+=("$1"); fi
 }
 SYNCED_ICONS=0
 TOTAL=${#ATP_COMPONENTS[@]}
 i=0
 for entry in "${ATP_COMPONENTS[@]}"; do
-    IFS='|' read -r name url mode extra <<<"$entry"
+    IFS='|' read -r name url mode extra kind <<<"$entry"
     i=$((i + 1))
 
     if [ "$MODE" = --sync ]; then
         if [ -d "$STG/$name" ]; then
             local_fixes "$name"
-            sync_stage "$name" || failed "$name" "$extra"
+            sync_stage "$name" || failed "$name" "$kind"
         fi
         continue
     fi
@@ -320,10 +329,10 @@ for entry in "${ATP_COMPONENTS[@]}"; do
     fi
 
     compiled=1
-    [ "$mode" = d ] && [ "$extra" != qmake ] && compiled=0
+    [ "$kind" = data ] && compiled=0
     if ! fetch_src "$name" "$url" || ! tip=$(target_commit "$name" "$mode"); then
         info "[$i/$TOTAL] $name: $(t 'download failed' 'indirilemedi')"
-        failed "$name" "$extra"
+        failed "$name" "$kind"
         continue
     fi
     cur=$(cat "$ST/$name.commit" 2>/dev/null || true)
@@ -360,10 +369,10 @@ for entry in "${ATP_COMPONENTS[@]}"; do
         else
             echo "$(t FAILED BAŞARISIZ)"
             rm -rf "${STG:?}/$name.new"
-            failed "$name" "$extra"
+            failed "$name" "$kind"
             # A program built for the older Qt keeps working (Qt 6 stays
             # binary compatible); a plugin of the older KDE may not.
-            [ "$abi_changed" = 1 ] && [ "$extra" != qmake ] && quarantine "$name"
+            [ "$abi_changed" = 1 ] && [ "$kind" != app ] && quarantine "$name"
             continue
         fi
     fi
@@ -374,7 +383,7 @@ for entry in "${ATP_COMPONENTS[@]}"; do
         [ "$name" = aeroshell-workspace ] && run update-mime-database /usr/share/mime
         [ "$name" = aerothemeplasma-icons ] && SYNCED_ICONS=1
     else
-        failed "$name" "$extra"
+        failed "$name" "$kind"
     fi
 done
 
@@ -396,12 +405,12 @@ if [ "${#FAILED[@]}" -eq 0 ] && [ "$SUPPORTED" = 1 ]; then
     if [ "${#APP_FAILED[@]}" -eq 0 ]; then
         rm -f "$ST/needs-rebuild" "$ST/failed"
     else
-        # The desktop is complete; the heal timer retries the Task Manager
+        # The desktop is complete; the heal timer retries the programs
         touch "$ST/needs-rebuild"
         printf '%s\n' "${APP_FAILED[@]}" >"$ST/failed"
         log "not built: ${APP_FAILED[*]}"
-        warn "$(t "TuxManager7 (Task Manager) could not be built; Win7Nux retries automatically. Log: $LOG" \
-            "TuxManager7 (Görev Yöneticisi) derlenemedi; Win7Nux kendiliğinden yeniden dener. Kayıt: $LOG")"
+        warn "$(t "Not built: ${APP_FAILED[*]}. The desktop works without them; Win7Nux retries automatically. Log: $LOG" \
+            "Derlenemedi: ${APP_FAILED[*]}. Masaüstü onlarsız da çalışır; Win7Nux kendiliğinden yeniden dener. Kayıt: $LOG")"
     fi
     echo ok >"$ST/status"
     if [ -e "$ST/session-fallback" ]; then

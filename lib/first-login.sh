@@ -3,6 +3,7 @@
 # session. Both steps need a running Plasma session:
 #   - Windows 7 wallpaper on the new desktop
 #   - Win+Tab = Flip 3D, Alt+Tab = Aero thumbnails (set live in kglobalaccel)
+#   - Win+E = Explorer instead of Dolphin, when Explorer is installed
 # Started from /etc/xdg/autostart; does nothing in other sessions or later.
 set -uo pipefail
 
@@ -44,6 +45,20 @@ set_keys "Walk Through Windows" "$ALT_TAB"
 set_keys "Walk Through Windows (Reverse)" "$ALT_SHIFT_TAB"
 set_keys "Walk Through Windows Alternative" "$META_TAB"
 set_keys "Walk Through Windows Alternative (Reverse)" "$META_SHIFT_TAB"
+
+# Meta 0x10000000 + E 0x45. Dolphin's launch shortcut is freed first.
+META_E=268435525
+launch_keys() { # desktop-file friendly-name keycode...
+    local comp=$1 name=$2 k
+    shift 2
+    local args=(4 "$comp" _launch "$name" "$name" $#)
+    for k in "$@"; do args+=(4 "$k" 0 0 0); done
+    busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel         setForeignShortcutKeys 'asa(ai)' "${args[@]}" >/dev/null 2>&1
+}
+if [ -x /usr/local/bin/explorer ]; then
+    launch_keys org.kde.dolphin.desktop Dolphin
+    launch_keys linux-explorer.desktop "File Explorer" "$META_E"
+fi
 
 mkdir -p "$STATE_DIR"
 touch "$FLAG"

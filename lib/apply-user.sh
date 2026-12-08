@@ -139,6 +139,21 @@ kw --file kglobalshortcutsrc --group kwin --key "Walk Through Windows (Reverse)"
 kw --file kglobalshortcutsrc --group kwin --key "Walk Through Windows Alternative" "Meta+Tab,none,Walk Through Windows Alternative"
 kw --file kglobalshortcutsrc --group kwin --key "Walk Through Windows Alternative (Reverse)" "Meta+Shift+Tab,none,Walk Through Windows Alternative (Reverse)"
 
+# Explorer (the Linux Explorer fork) opens folders, as in Windows 7. While it
+# is missing, KDE skips this entry and uses the next file manager. The first
+# run keeps the previous choice for uninstall.sh.
+prev=$(kreadconfig6 --file mimeapps.list --group "Default Applications" --key inode/directory 2>/dev/null)
+if [ ! -e "$STATE_DIR/folder-handler.prev" ] && [ "$prev" != linux-explorer.desktop ]; then
+    printf '%s
+' "$prev" >"$STATE_DIR/folder-handler.prev"
+fi
+kw --file mimeapps.list --group "Default Applications" --key inode/directory linux-explorer.desktop
+# Win+E: Explorer's desktop entry claims Meta+E, which Dolphin's also does.
+# Dolphin's is turned off only when Explorer is installed.
+if [ -x /usr/local/bin/explorer ]; then
+    kw --file kglobalshortcutsrc --group services --group org.kde.dolphin.desktop --key _launch none
+fi
+
 # polkit / linver window rules shipped by AeroThemePlasma
 if command -v aeroshell_update_default_rules >/dev/null 2>&1; then
     QT_QPA_PLATFORM=offscreen timeout 20 aeroshell_update_default_rules aeroshell.rules >/dev/null 2>&1 || true

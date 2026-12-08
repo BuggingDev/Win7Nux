@@ -12,20 +12,27 @@ ATP_SHELL=io.gitgud.wackyideas.desktop
 ATP_TOP_URL="https://gitgud.io/aeroshell/atp/aerothemeplasma.git"
 
 # Repositories Win7Nux builds, in build order: AeroThemePlasma (same order
-# and options as upstream install.sh), then TuxManager7, the Windows 7 Task
-# Manager. Fields: name|url|branch mode|extra cmake options, or "qmake"
+# and options as upstream install.sh), then the Windows 7 programs:
+# TuxManager7 (Task Manager), libAeroQt and the Linux Explorer fork (Explorer,
+# the Computer window and the Control Panel).
+# Fields: name|url|branch mode|extra cmake options, or "qmake"|kind
 #   branch mode b = Plasma/<major.minor> branch, d = default branch
+#   kind: empty = part of the desktop, data = nothing compiled (rebuilt only
+#   when upstream changes), app = a program the desktop works without
 ATP_COMPONENTS=(
-    "libplasma|https://gitgud.io/aeroshell/libplasma.git|b|"
-    "uac-polkit-agent|https://gitgud.io/aeroshell/uac-polkit-agent.git|b|-DCMAKE_INSTALL_LIBEXECDIR=lib"
-    "smod|https://gitgud.io/aeroshell/smod.git|b|"
-    "aeroshell-workspace|https://gitgud.io/aeroshell/aeroshell-workspace.git|b|"
-    "aeroshell-kwin-components|https://gitgud.io/aeroshell/aeroshell-kwin-components.git|b|-DKWIN_BUILD_WAYLAND=ON"
-    "aeroshell-sddm-kcm|https://gitgud.io/aeroshell/aeroshell-sddm-kcm.git|b|"
-    "aerothemeplasma-icons|https://gitgud.io/aeroshell/atp/aerothemeplasma-icons.git|d|"
-    "aerothemeplasma-sounds|https://gitgud.io/aeroshell/atp/aerothemeplasma-sounds.git|d|"
-    "aerothemeplasma|${ATP_TOP_URL}|b|-DCMAKE_INSTALL_LIBEXECDIR=lib"
-    "TuxManager7|https://github.com/BuggingDev/TuxManager7.git|d|qmake"
+    "libplasma|https://gitgud.io/aeroshell/libplasma.git|b||"
+    "uac-polkit-agent|https://gitgud.io/aeroshell/uac-polkit-agent.git|b|-DCMAKE_INSTALL_LIBEXECDIR=lib|"
+    "smod|https://gitgud.io/aeroshell/smod.git|b||"
+    "aeroshell-workspace|https://gitgud.io/aeroshell/aeroshell-workspace.git|b||"
+    "aeroshell-kwin-components|https://gitgud.io/aeroshell/aeroshell-kwin-components.git|b|-DKWIN_BUILD_WAYLAND=ON|"
+    "aeroshell-sddm-kcm|https://gitgud.io/aeroshell/aeroshell-sddm-kcm.git|b||"
+    "aerothemeplasma-icons|https://gitgud.io/aeroshell/atp/aerothemeplasma-icons.git|d||data"
+    "aerothemeplasma-sounds|https://gitgud.io/aeroshell/atp/aerothemeplasma-sounds.git|d||data"
+    "aerothemeplasma|${ATP_TOP_URL}|b|-DCMAKE_INSTALL_LIBEXECDIR=lib|"
+    "TuxManager7|https://github.com/BuggingDev/TuxManager7.git|d|qmake|app"
+    # In /usr: Arch's loader does not search /usr/local/lib
+    "libaero-qt|https://gitgud.io/atmk/libaero-qt.git|d||app"
+    "linux-explorer|https://github.com/BuggingDev/linux-explorer.git|d|-DCMAKE_INSTALL_PREFIX=/usr/local|app"
 )
 
 # Packages whose upgrade can break the compiled parts of AeroThemePlasma.

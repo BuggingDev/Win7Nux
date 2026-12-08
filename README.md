@@ -14,6 +14,10 @@ AeroShell team, configures every part of it for you and keeps it working across 
 | --- | --- |
 | <img src="screenshots/taskmgr-processes.png" alt="Task Manager, Processes tab" width="400"> | <img src="screenshots/taskmgr-performance.png" alt="Task Manager, Performance tab" width="400"> |
 
+**Explorer: Bilgisayar / Computer**
+
+<img src="screenshots/explorer-computer.png" alt="Explorer, Computer window" width="820">
+
 ---
 
 ## Türkçe
@@ -49,6 +53,13 @@ Gerekenler: CachyOS ya da başka bir Arch tabanlı sistem, KDE Plasma 6.6 veya �
   menüler, sütunlar, yeşil grafikler. Ctrl+Shift+Esc, görev çubuğunun ve Başlat düğmesinin sağ tık
   menüsü ve Ctrl+Alt+Del ekranı onu açar. Kaynaktan derlenir; her ayrıntının kaynağı
   [burada](https://github.com/BuggingDev/TuxManager7/blob/master/docs/windows7.md).
+- **Explorer (Bilgisayar penceresi):** Windows 7 Explorer'ının kopyası
+  [Linux Explorer](https://github.com/BuggingDev/linux-explorer) (actuallyaridan'ın linux-explorer'ının
+  çatalı). Bilgisayar sayfası diskleri Windows 7'deki gruplarla, kapasite çubuklarıyla ve boyut
+  yazımıyla gösterir. Alttaki ayrıntılar bölmesi Çalışma grubu, İşlemci ve Bellek bilgisini yazar. Sol
+  bölmede Sık Kullanılanlar, Kitaplıklar, Bilgisayar ve Ağ vardır. Win+E ve Başlat menüsündeki
+  Bilgisayar onu açar, klasörler de onda açılır. Denetim Masası da içindedir. Kaynaktan derlenir; her
+  ayrıntının kaynağı [burada](https://github.com/BuggingDev/linux-explorer/blob/win7/docs/windows7.md).
 - **Küçük ayrıntılar:** cmd görünümlü *Komut İstemi* (`C:\Windows\system32\cmd.exe`), masaüstünde
   Geri Dönüşüm Kutusu, Windows tuşu Başlat menüsünü açar, Başlat menüsünde Oyunlar, Win+Tab = Flip 3D,
   Alt+Tab = Aero küçük resimler, Windows 7 animasyon hızı. Hesabının resmi yoksa Windows 7'deki gibi
@@ -138,6 +149,13 @@ Requirements: CachyOS or another Arch-based system, KDE Plasma 6.6 or newer, x86
   menus, columns and green graphs. Ctrl+Shift+Esc, the right-click menus of the taskbar and the Start
   button, and the Ctrl+Alt+Del screen open it. Built from source; every detail has a
   [source](https://github.com/BuggingDev/TuxManager7/blob/master/docs/windows7.md).
+- **Explorer (Computer window):** a copy of Windows 7's Explorer,
+  [Linux Explorer](https://github.com/BuggingDev/linux-explorer) (a fork of actuallyaridan's
+  linux-explorer). The Computer page shows the drives in Windows 7's groups, with its capacity bars and
+  size format. The details pane shows the Workgroup, Processor and Memory. The navigation pane has
+  Favorites, Libraries, Computer and Network. Win+E and Computer in the Start menu open it, and folders
+  open in it. The Control Panel is part of it. Built from source; every detail has a
+  [source](https://github.com/BuggingDev/linux-explorer/blob/win7/docs/windows7.md).
 - **Details:** a cmd-style *Command Prompt* (`C:\Windows\system32\cmd.exe`), the Recycle Bin on the
   desktop, the Windows key opens the Start menu, Games in the Start menu, Win+Tab = Flip 3D,
   Alt+Tab = Aero thumbnails, Windows 7 animation speed. If your account has no picture it gets one, as
@@ -200,6 +218,7 @@ theme and boot screen come back. Copied Windows fonts stay in `/usr/local/share/
 | pacman hooks | `/etc/pacman.d/hooks/10-win7nux-guard.hook`, `90-win7nux-rebuild.hook` |
 | Retry timer | `win7nux-heal.timer` (does nothing unless a rebuild is pending) |
 | Task Manager | `/usr/local/bin/taskmgr` (TuxManager7), settings in `~/.config/TuxManager7` |
+| Explorer | `/usr/local/bin/explorer` (Linux Explorer fork), its library `/usr/lib/libAeroQt.so*` (libAeroQt) |
 
 Every AeroThemePlasma component is compiled into a staging directory and copied into `/` with rsync,
 which replaces files by renaming, so a running KWin or Plasma never sees a half-written library.
@@ -209,11 +228,18 @@ AeroThemePlasma replaces the files of the `libplasma` package; the hook puts the
 On top of upstream, Win7Nux changes two files of the Seven Start menu in its staging copy: it declares
 itself an application launcher (so Plasma's Windows key shortcut opens it) and shows Games in the right
 column, as Windows 7 Ultimate does. Its "Task Manager" entries (Start button, taskbar, Ctrl+Alt+Del)
-start TuxManager7 instead of ksysguard, which Plasma 6 no longer has.
+start TuxManager7 instead of ksysguard, which Plasma 6 no longer has. Its "Computer" entry opens
+Explorer on the Computer page instead of the file manager at `/`.
 
 TuxManager7 is built the same way, with qmake, into `/usr/local/bin/taskmgr`, with its menu entry and
 the Ctrl+Shift+Esc shortcut. It only links Qt, so it keeps working across KDE updates; if it cannot be
 built, the desktop is still installed and the retry timer builds it later.
+
+libAeroQt and Explorer are built after it with CMake: libAeroQt into `/usr`, because Arch's loader does
+not search `/usr/local/lib`, and Explorer into `/usr/local`. Win7Nux makes Explorer the program that
+opens folders and gives it Win+E. Dolphin's Meta+E is turned off while Explorer is installed. Like
+TuxManager7, these are programs the desktop works without: if they cannot be built, the retry timer
+builds them later.
 
 ## Credits
 
@@ -222,6 +248,9 @@ built, the desktop is still installed and the retry timer builds it later.
 - [PlymouthVista](https://github.com/furkrn/PlymouthVista): furkrn
 - [Tux Manager](https://github.com/benapetr/TuxManager): Petr Bena and contributors (GPL-3.0-or-later),
   the base of [TuxManager7](https://github.com/BuggingDev/TuxManager7)
+- [linux-explorer](https://github.com/actuallyaridan/linux-explorer): actuallyaridan (GPL-3.0), the base
+  of the [Linux Explorer fork](https://github.com/BuggingDev/linux-explorer)
+- [libAeroQt](https://gitgud.io/atmk/libaero-qt): atmk (AGPL-3.0)
 - [Windows-7-Better](https://gitgud.io/Gamer95875/Windows-7-Better): Gamer95875
 - [Selawik](https://github.com/microsoft/Selawik): Microsoft (SIL OFL), fallback when Segoe UI is missing
 

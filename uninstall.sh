@@ -40,6 +40,16 @@ main() {
         [ -f "$b/gtkrc-2.0" ] && cp -a "$b/gtkrc-2.0" "$HOME/.gtkrc-2.0"
         info "$(t 'previous KDE/GTK settings restored' 'önceki KDE/GTK ayarları geri yüklendi')"
     fi
+    # Folders open in the program that opened them before Win7Nux
+    local mime=(--file mimeapps.list --group "Default Applications" --key inode/directory) prev
+    if [ "$(kreadconfig6 "${mime[@]}" 2>/dev/null)" = linux-explorer.desktop ]; then
+        prev=$(cat "$sdir/folder-handler.prev" 2>/dev/null || true)
+        if [ -n "$prev" ]; then
+            kwriteconfig6 "${mime[@]}" -- "$prev"
+        else
+            kwriteconfig6 "${mime[@]}" --delete
+        fi
+    fi
     for f in "$HOME/.local/share/icons/default/index.theme" "$HOME/.icons/default/index.theme"; do
         grep -qs '^Inherits=aero-drop' "$f" && rm -f "$f" && rmdir "${f%/index.theme}" 2>/dev/null
     done

@@ -88,7 +88,7 @@ main() {
     local pkgs=(git cmake extra-cmake-modules ninja curl unzip qt6-virtualkeyboard qt6-multimedia
         qt6-5compat qt6-wayland plasma-wayland-protocols wayland-protocols vulkan-headers plasma5support
         kvantum sddm sddm-kcm base-devel plasma-nm plasma-pa plasma-workspace plasma-desktop
-        rsync ccache konsole dolphin ttf-cascadia-code)
+        rsync ccache konsole dolphin ttf-cascadia-code qt6-tools)
     pacman -Q plasma-workspace >/dev/null 2>&1 || pkgs+=(plasma-meta)
     if [ "$opt_plymouth" = 1 ] && pacman -Q plymouth >/dev/null 2>&1; then pkgs+=(imagemagick); fi
     local attempt ok=0

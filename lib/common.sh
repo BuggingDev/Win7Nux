@@ -11,8 +11,9 @@ ATP_SESSION_FILE=/usr/share/wayland-sessions/aerothemeplasma.desktop
 ATP_SHELL=io.gitgud.wackyideas.desktop
 ATP_TOP_URL="https://gitgud.io/aeroshell/atp/aerothemeplasma.git"
 
-# AeroThemePlasma repositories in build order (same order and options as
-# upstream install.sh). Fields: name|url|branch mode|extra cmake options
+# Repositories Win7Nux builds, in build order: AeroThemePlasma (same order
+# and options as upstream install.sh), then TuxManager7, the Windows 7 Task
+# Manager. Fields: name|url|branch mode|extra cmake options, or "qmake"
 #   branch mode b = Plasma/<major.minor> branch, d = default branch
 ATP_COMPONENTS=(
     "libplasma|https://gitgud.io/aeroshell/libplasma.git|b|"
@@ -24,6 +25,7 @@ ATP_COMPONENTS=(
     "aerothemeplasma-icons|https://gitgud.io/aeroshell/atp/aerothemeplasma-icons.git|d|"
     "aerothemeplasma-sounds|https://gitgud.io/aeroshell/atp/aerothemeplasma-sounds.git|d|"
     "aerothemeplasma|${ATP_TOP_URL}|b|-DCMAKE_INSTALL_LIBEXECDIR=lib"
+    "TuxManager7|https://github.com/BuggingDev/TuxManager7.git|d|qmake"
 )
 
 # Packages whose upgrade can break the compiled parts of AeroThemePlasma.

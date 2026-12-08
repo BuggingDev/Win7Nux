@@ -8,6 +8,12 @@ projesini kurar, her parçasını senin yerine ayarlar ve sistem güncellemeleri
 Win7Nux installs [AeroThemePlasma](https://gitgud.io/aeroshell/atp/aerothemeplasma) by wackyideas and the
 AeroShell team, configures every part of it for you and keeps it working across system updates.
 
+<img src="screenshots/desktop-taskmgr.png" alt="Win7Nux desktop with Task Manager" width="820">
+
+| Görev Yöneticisi / Task Manager | |
+| --- | --- |
+| <img src="screenshots/taskmgr-processes.png" alt="Task Manager, Processes tab" width="400"> | <img src="screenshots/taskmgr-performance.png" alt="Task Manager, Performance tab" width="400"> |
+
 ---
 
 ## Türkçe
@@ -38,6 +44,11 @@ Gerekenler: CachyOS ya da başka bir Arch tabanlı sistem, KDE Plasma 6.6 veya �
   Microsoft'un Windows 11 deneme kalıbından alınır (AUR `ttf-ms-win11-auto`). Bu depoda hiçbir
   Microsoft dosyası yoktur.
 - **GTK uygulamaları:** Windows 7 teması ([Windows-7-Better](https://gitgud.io/Gamer95875/Windows-7-Better)).
+- **Görev Yöneticisi:** Windows 7 Görev Yöneticisi'nin kopyası
+  [TuxManager7](https://github.com/BuggingDev/TuxManager7) (Tux Manager'ın çatalı): aynı altı sekme,
+  menüler, sütunlar, yeşil grafikler. Ctrl+Shift+Esc, görev çubuğunun ve Başlat düğmesinin sağ tık
+  menüsü ve Ctrl+Alt+Del ekranı onu açar. Kaynaktan derlenir; her ayrıntının kaynağı
+  [burada](https://github.com/BuggingDev/TuxManager7/blob/master/docs/windows7.md).
 - **Küçük ayrıntılar:** cmd görünümlü *Komut İstemi* (`C:\Windows\system32\cmd.exe`), masaüstünde
   Geri Dönüşüm Kutusu, Windows tuşu Başlat menüsünü açar, Başlat menüsünde Oyunlar, Win+Tab = Flip 3D,
   Alt+Tab = Aero küçük resimler, Windows 7 animasyon hızı. Hesabının resmi yoksa Windows 7'deki gibi
@@ -122,6 +133,11 @@ Requirements: CachyOS or another Arch-based system, KDE Plasma 6.6 or newer, x86
   from Microsoft's Windows 11 evaluation image (AUR `ttf-ms-win11-auto`). This repository contains no
   Microsoft files.
 - **GTK apps:** the [Windows-7-Better](https://gitgud.io/Gamer95875/Windows-7-Better) theme.
+- **Task Manager:** a copy of the Windows 7 Task Manager,
+  [TuxManager7](https://github.com/BuggingDev/TuxManager7) (a fork of Tux Manager): the same six tabs,
+  menus, columns and green graphs. Ctrl+Shift+Esc, the right-click menus of the taskbar and the Start
+  button, and the Ctrl+Alt+Del screen open it. Built from source; every detail has a
+  [source](https://github.com/BuggingDev/TuxManager7/blob/master/docs/windows7.md).
 - **Details:** a cmd-style *Command Prompt* (`C:\Windows\system32\cmd.exe`), the Recycle Bin on the
   desktop, the Windows key opens the Start menu, Games in the Start menu, Win+Tab = Flip 3D,
   Alt+Tab = Aero thumbnails, Windows 7 animation speed. If your account has no picture it gets one, as
@@ -183,6 +199,7 @@ theme and boot screen come back. Copied Windows fonts stay in `/usr/local/share/
 | Scripts | `/usr/local/lib/win7nux`, command `/usr/local/bin/win7nux` |
 | pacman hooks | `/etc/pacman.d/hooks/10-win7nux-guard.hook`, `90-win7nux-rebuild.hook` |
 | Retry timer | `win7nux-heal.timer` (does nothing unless a rebuild is pending) |
+| Task Manager | `/usr/local/bin/taskmgr` (TuxManager7), settings in `~/.config/TuxManager7` |
 
 Every AeroThemePlasma component is compiled into a staging directory and copied into `/` with rsync,
 which replaces files by renaming, so a running KWin or Plasma never sees a half-written library.
@@ -191,13 +208,20 @@ AeroThemePlasma replaces the files of the `libplasma` package; the hook puts the
 
 On top of upstream, Win7Nux changes two files of the Seven Start menu in its staging copy: it declares
 itself an application launcher (so Plasma's Windows key shortcut opens it) and shows Games in the right
-column, as Windows 7 Ultimate does.
+column, as Windows 7 Ultimate does. Its "Task Manager" entries (Start button, taskbar, Ctrl+Alt+Del)
+start TuxManager7 instead of ksysguard, which Plasma 6 no longer has.
+
+TuxManager7 is built the same way, with qmake, into `/usr/local/bin/taskmgr`, with its menu entry and
+the Ctrl+Shift+Esc shortcut. It only links Qt, so it keeps working across KDE updates; if it cannot be
+built, the desktop is still installed and the retry timer builds it later.
 
 ## Credits
 
 - [AeroThemePlasma](https://gitgud.io/aeroshell/atp/aerothemeplasma): wackyideas and the AeroShell
   contributors. All of the Windows 7 look comes from their work.
 - [PlymouthVista](https://github.com/furkrn/PlymouthVista): furkrn
+- [Tux Manager](https://github.com/benapetr/TuxManager): Petr Bena and contributors (GPL-3.0-or-later),
+  the base of [TuxManager7](https://github.com/BuggingDev/TuxManager7)
 - [Windows-7-Better](https://gitgud.io/Gamer95875/Windows-7-Better): Gamer95875
 - [Selawik](https://github.com/microsoft/Selawik): Microsoft (SIL OFL), fallback when Segoe UI is missing
 

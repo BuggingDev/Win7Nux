@@ -126,8 +126,31 @@ target_commit() { # name branch-mode
     git -C "$dir" rev-parse -q --verify "$ref^{commit}"
 }
 
+# TuxManager7 (qmake): the Windows 7 Task Manager, installed as taskmgr with
+# its menu entry and the Ctrl+Shift+Esc shortcut (kglobalaccel reads the
+# X-KDE-Shortcuts of the desktop files linked in kglobalaccel/)
+build_taskmgr() { # name commit
+    local name=$1 dir=$SRC/$1 bdir=$BLD/$1 dest=$STG/$1.new cxx=()
+    command -v ccache >/dev/null 2>&1 && cxx=("QMAKE_CXX=ccache g++")
+    run git -C "$dir" checkout -q --force --detach "$2" || return 1
+    run git -C "$dir" clean -qfdx
+    rm -rf "$bdir"
+    mkdir -p "$bdir"
+    (cd "$bdir" && run qmake6 "$dir/src/TuxManager.pro" CONFIG+=release "${cxx[@]}") || return 1
+    run make -C "$bdir" -j"$JOBS" || return 1
+    rm -rf "$dest"
+    run install -D -m 755 "$bdir/taskmgr" "$dest/usr/local/bin/taskmgr" || return 1
+    run install -D -m 644 "$W7N_PREFIX/config/taskmgr.desktop" "$dest/usr/local/share/applications/taskmgr.desktop" || return 1
+    mkdir -p "$dest/usr/local/share/kglobalaccel"
+    ln -s /usr/local/share/applications/taskmgr.desktop "$dest/usr/local/share/kglobalaccel/taskmgr.desktop"
+}
+
 build_commit() { # name commit "extra cmake options" clean(0|1)
     local name=$1 commit=$2 extra=$3 dir=$SRC/$1 bdir=$BLD/$1
+    if [ "$extra" = qmake ]; then
+        build_taskmgr "$name" "$commit"
+        return
+    fi
     run git -C "$dir" checkout -q --force --detach "$commit" || return 1
     run git -C "$dir" clean -qfdx
     [ "$4" = 1 ] && rm -rf "$bdir"
@@ -143,9 +166,18 @@ build_commit() { # name commit "extra cmake options" clean(0|1)
 #  - SevenStart declares itself an application launcher, so the Windows key
 #    (Plasma's "activate application launcher" shortcut) opens the Start menu
 #  - its right column shows "Games", as in Windows 7 Ultimate
+#  - "Task Manager" in the Start button, taskbar and Ctrl+Alt+Del menus starts
+#    TuxManager7 instead of ksysguard, which Plasma 6 no longer has (Plasma's
+#    System Monitor while TuxManager7 is missing)
 local_fixes() { # name
     local d=$STG/$1/usr/share/plasma/plasmoids/io.gitgud.wackyideas.SevenStart f
+    local tm='command -v taskmgr >/dev/null \&\& kstart taskmgr || kstart plasma-systemmonitor'
     [ "$1" = aerothemeplasma ] && [ -d "$d" ] || return 0
+    for f in "$d/contents/ui/main.qml" \
+        "$STG/$1/usr/share/plasma/plasmoids/io.gitgud.wackyideas.seventasks/contents/ui/main.qml" \
+        "$STG/$1/usr/share/plasma/shells/io.gitgud.wackyideas.desktop/contents/logout/Logout.qml"; do
+        [ -f "$f" ] && grep -q 'kstart ksysguard' "$f" && sed -i "s#kstart ksysguard#$tm#g" "$f"
+    done
     f=$d/metadata.json
     if [ -f "$f" ] && ! grep -q 'org.kde.plasma.launchermenu' "$f"; then
         sed -i '1s|^{$|{\n    "X-Plasma-Provides": [ "org.kde.plasma.launchermenu" ],|' "$f"
@@ -258,7 +290,11 @@ if [ "$MODE" != --sync ]; then
     fi
 fi
 
-FAILED=()
+FAILED=()       # parts of the Windows 7 desktop
+APP_FAILED=()   # TuxManager7: the desktop works without it
+failed() { # name extra
+    if [ "$2" = qmake ]; then APP_FAILED+=("$1"); else FAILED+=("$1"); fi
+}
 SYNCED_ICONS=0
 TOTAL=${#ATP_COMPONENTS[@]}
 i=0
@@ -269,7 +305,7 @@ for entry in "${ATP_COMPONENTS[@]}"; do
     if [ "$MODE" = --sync ]; then
         if [ -d "$STG/$name" ]; then
             local_fixes "$name"
-            sync_stage "$name" || FAILED+=("$name")
+            sync_stage "$name" || failed "$name" "$extra"
         fi
         continue
     fi
@@ -284,10 +320,10 @@ for entry in "${ATP_COMPONENTS[@]}"; do
     fi
 
     compiled=1
-    [ "$mode" = d ] && compiled=0
+    [ "$mode" = d ] && [ "$extra" != qmake ] && compiled=0
     if ! fetch_src "$name" "$url" || ! tip=$(target_commit "$name" "$mode"); then
         info "[$i/$TOTAL] $name: $(t 'download failed' 'indirilemedi')"
-        FAILED+=("$name")
+        failed "$name" "$extra"
         continue
     fi
     cur=$(cat "$ST/$name.commit" 2>/dev/null || true)
@@ -324,8 +360,10 @@ for entry in "${ATP_COMPONENTS[@]}"; do
         else
             echo "$(t FAILED BAŞARISIZ)"
             rm -rf "${STG:?}/$name.new"
-            FAILED+=("$name")
-            [ "$abi_changed" = 1 ] && quarantine "$name"
+            failed "$name" "$extra"
+            # A program built for the older Qt keeps working (Qt 6 stays
+            # binary compatible); a plugin of the older KDE may not.
+            [ "$abi_changed" = 1 ] && [ "$extra" != qmake ] && quarantine "$name"
             continue
         fi
     fi
@@ -336,7 +374,7 @@ for entry in "${ATP_COMPONENTS[@]}"; do
         [ "$name" = aeroshell-workspace ] && run update-mime-database /usr/share/mime
         [ "$name" = aerothemeplasma-icons ] && SYNCED_ICONS=1
     else
-        FAILED+=("$name")
+        failed "$name" "$extra"
     fi
 done
 
@@ -345,7 +383,7 @@ if [ "$SYNCED_ICONS" = 1 ] && command -v gtk-update-icon-cache >/dev/null 2>&1; 
 fi
 
 if [ "$MODE" = --sync ]; then
-    [ "${#FAILED[@]}" -eq 0 ] || exit 1
+    [ "${#FAILED[@]}" -eq 0 ] && [ "${#APP_FAILED[@]}" -eq 0 ] || exit 1
     exit 0
 fi
 
@@ -355,7 +393,16 @@ date '+%F %T' >"$ST/last-build"
 [ "$MODE" = --hook ] && rm -f "$W7N_STATE/allow-plasma-upgrade"
 
 if [ "${#FAILED[@]}" -eq 0 ] && [ "$SUPPORTED" = 1 ]; then
-    rm -f "$ST/needs-rebuild" "$ST/failed"
+    if [ "${#APP_FAILED[@]}" -eq 0 ]; then
+        rm -f "$ST/needs-rebuild" "$ST/failed"
+    else
+        # The desktop is complete; the heal timer retries the Task Manager
+        touch "$ST/needs-rebuild"
+        printf '%s\n' "${APP_FAILED[@]}" >"$ST/failed"
+        log "not built: ${APP_FAILED[*]}"
+        warn "$(t "TuxManager7 (Task Manager) could not be built; Win7Nux retries automatically. Log: $LOG" \
+            "TuxManager7 (Görev Yöneticisi) derlenemedi; Win7Nux kendiliğinden yeniden dener. Kayıt: $LOG")"
+    fi
     echo ok >"$ST/status"
     if [ -e "$ST/session-fallback" ]; then
         session_fallback off
@@ -368,8 +415,8 @@ fi
 
 touch "$ST/needs-rebuild"
 echo degraded >"$ST/status"
-printf '%s\n' "${FAILED[@]}" >"$ST/failed"
-log "done: degraded, failed: ${FAILED[*]}"
+printf '%s\n' "${FAILED[@]}" "${APP_FAILED[@]}" >"$ST/failed"
+log "done: degraded, failed: ${FAILED[*]} ${APP_FAILED[*]}"
 warn "$(t "Some AeroThemePlasma parts could not be built: ${FAILED[*]}" \
     "Bazı AeroThemePlasma parçaları derlenemedi: ${FAILED[*]}")"
 info "$(t "Log: $LOG. Win7Nux retries automatically every few hours." \

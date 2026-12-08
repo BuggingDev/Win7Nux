@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=Task Manager
+Name[tr]=Görev Yöneticisi
+GenericName=Windows Task Manager
+GenericName[tr]=Windows Görev Yöneticisi
+Comment=See the programs, processes and services running on your computer
+Comment[tr]=Bilgisayarında çalışan programları, işlemleri ve hizmetleri gör
+Exec=taskmgr
+Icon=utilities-system-monitor
+Terminal=false
+Categories=Qt;System;Monitor;
+Keywords=taskmgr;task;process;performance;
+Keywords[tr]=taskmgr;görev;işlem;performans;
+StartupNotify=true
+X-KDE-Shortcuts=Ctrl+Shift+Esc

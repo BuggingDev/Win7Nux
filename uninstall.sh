@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+# Win7Nux uninstaller: removes AeroThemePlasma and everything Win7Nux set up,
+# and puts back the settings you had before. Run it as your normal user:
+#   win7nux uninstall        (or: bash uninstall.sh)
+# Copied Windows fonts stay in /usr/local/share/fonts/win7nux.
+
+main() {
+    set -Euo pipefail
+    local here lib
+    here=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+    if [ -f "$here/lib/common.sh" ]; then lib=$here/lib; else lib=/usr/local/lib/win7nux; fi
+    # shellcheck source=lib/common.sh
+    . "$lib/common.sh"
+
+    if [ "${1:-}" = --root-part ]; then
+        root_part
+        return
+    fi
+    [ "$(id -u)" -ne 0 ] || die "$(t 'run this as your normal user, not root' 'bunu root ile değil, kendi kullanıcınla çalıştır')"
+
+    msg "$(t 'Removing Win7Nux' 'Win7Nux kaldırılıyor')"
+    sudo -v || die sudo
+
+    # ------------------------------------------------ user settings back
+    local cfg=${XDG_CONFIG_HOME:-$HOME/.config}
+    local sdir=${XDG_STATE_HOME:-$HOME/.local/state}/win7nux
+    local b=$sdir/backup-original f
+    if [ -d "$b" ]; then
+        while IFS= read -r f; do
+            f=${f#./}
+            mkdir -p "$cfg/$(dirname "$f")"
+            cp -a "$b/config/$f" "$cfg/$f"
+        done < <(cd "$b/config" && find . -type f)
+        if [ -f "$b/absent.txt" ]; then
+            while IFS= read -r f; do
+                [ -n "$f" ] || continue
+                if [ "$f" = .gtkrc-2.0 ]; then rm -f "$HOME/.gtkrc-2.0"; else rm -f "${cfg:?}/$f"; fi
+            done <"$b/absent.txt"
+        fi
+        [ -f "$b/gtkrc-2.0" ] && cp -a "$b/gtkrc-2.0" "$HOME/.gtkrc-2.0"
+        info "$(t 'previous KDE/GTK settings restored' 'önceki KDE/GTK ayarları geri yüklendi')"
+    fi
+    for f in "$HOME/.local/share/icons/default/index.theme" "$HOME/.icons/default/index.theme"; do
+        grep -qs '^Inherits=aero-drop' "$f" && rm -f "$f" && rmdir "${f%/index.theme}" 2>/dev/null
+    done
+
+    # ------------------------------------------------------ system part
+    sudo bash "$(readlink -f "${BASH_SOURCE[0]}")" --root-part ||
+        die "$(t "the system part failed; your settings backup stays in $b" "sistem kısmı başarısız; ayar yedeğin $b içinde duruyor")"
+    rm -rf "$sdir"
+    echo
+    msg "$(t 'Win7Nux removed. Reboot to finish.' 'Win7Nux kaldırıldı. Bitirmek için yeniden başlat.')"
+    info "$(t 'Windows fonts were kept in /usr/local/share/fonts/win7nux.' 'Windows yazı tipleri /usr/local/share/fonts/win7nux içinde bırakıldı.')"
+}
+
+# sddm_restore GROUP KEY VALUE [fallback]: in every SDDM file under /etc that
+# has KEY=VALUE, put back the value from before Win7Nux, or remove the key.
+# With "fallback", only files the build fallback switched to plain Plasma.
+sddm_restore() {
+    local g=$1 k=$2 ours=$3 prev f
+    prev=$(awk -v key="$g/$k=" 'index($0, key) == 1 { print substr($0, length(key) + 1); exit }' \
+        "$W7N_STATE/state/previous-sddm.txt" 2>/dev/null)
+    [ "$prev" = "$ours" ] && prev=""
+    [ "$prev" = aerothemeplasma.desktop ] && prev=plasma.desktop
+    for f in /etc/sddm.conf.d/*.conf /etc/sddm.conf; do
+        [ -f "$f" ] || continue
+        if [ "${4:-}" = fallback ]; then
+            grep -Fqx "$f" "$W7N_STATE/state/session-fallback" 2>/dev/null || continue
+        fi
+        [ "$(kreadconfig6 --file "$f" --group "$g" --key "$k")" = "$ours" ] || continue
+        if [ -n "$prev" ]; then
+            kwriteconfig6 --file "$f" --group "$g" --key "$k" -- "$prev"
+        else
+            kwriteconfig6 --file "$f" --group "$g" --key "$k" --delete
+        fi
+    done
+}
+
+# Reinstall the exact installed version (from the package cache when
+# possible), so this never becomes a partial upgrade.
+reinstall_pkgs() {
+    local p ver file dir
+    for p in "$@"; do
+        ver=$(pacman -Q "$p" 2>/dev/null | awk '{print $2}')
+        [ -n "$ver" ] || continue
+        file=""
+        for dir in $(pacman-conf CacheDir 2>/dev/null || echo /var/cache/pacman/pkg/); do
+            file=$(find "$dir" -maxdepth 1 -name "$p-$ver-*.pkg.tar.*" ! -name '*.sig' 2>/dev/null | head -n1)
+            [ -n "$file" ] && break
+        done
+        if [ -n "$file" ] && pacman -U --noconfirm "$file"; then
+            continue
+        fi
+        if [ "$(pacman -Si "$p" 2>/dev/null | awk -F': *' '/^Version/ {print $2; exit}')" = "$ver" ] &&
+            pacman -S --noconfirm "$p"; then
+            continue
+        fi
+        warn "$(t "could not reinstall $p; run: sudo pacman -Syu" "$p yeniden kurulamadı; şunu çalıştır: sudo pacman -Syu")"
+    done
+}
+
+root_part() {
+    local st=$W7N_STATE/state f prev shome owned m pkgs
+    [ "$(id -u)" -eq 0 ] || die "root part needs root"
+
+    # updates must no longer rebuild anything
+    systemctl disable --now win7nux-heal.timer >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/win7nux-heal.service /etc/systemd/system/win7nux-heal.timer
+    rm -f /etc/pacman.d/hooks/10-win7nux-guard.hook /etc/pacman.d/hooks/90-win7nux-rebuild.hook
+    systemctl daemon-reload
+
+    # login screen and login manager: every value Win7Nux set goes back to
+    # what it was before (previous-sddm.txt), or is removed
+    sddm_restore Theme Current sddm-theme-mod
+    sddm_restore Theme CursorTheme aero-drop
+    sddm_restore Theme CursorSize 32
+    sddm_restore Theme Font "Segoe UI,9,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
+    sddm_restore Autologin Session aerothemeplasma.desktop
+    sddm_restore Autologin Session plasma.desktop fallback
+    local genv
+    for f in /etc/sddm.conf.d/*.conf /etc/sddm.conf; do
+        [ -f "$f" ] || continue
+        genv=$(kreadconfig6 --file "$f" --group General --key GreeterEnvironment)
+        case ",$genv," in *,QML_DISABLE_DISTANCEFIELD=1,*) ;; *) continue ;; esac
+        genv=$(tr ',' '\n' <<<"$genv" | grep -v -e '^QML_DISABLE_DISTANCEFIELD=1$' -e '^$' | paste -sd, -)
+        if [ -n "$genv" ]; then
+            kwriteconfig6 --file "$f" --group General --key GreeterEnvironment -- "$genv"
+        else
+            kwriteconfig6 --file "$f" --group General --key GreeterEnvironment --delete
+        fi
+    done
+    shome=$(getent passwd sddm | cut -d: -f6)
+    if [ -n "$shome" ] && [ -f "$shome/state.conf" ]; then
+        kwriteconfig6 --file "$shome/state.conf" --group Last --key Session /usr/share/wayland-sessions/plasma.desktop
+        chown sddm:sddm "$shome/state.conf"
+    fi
+    # the greeter's copies of the user's settings: back to what was there
+    if [ -n "$shome" ] && [ -d "$st/sddm-config-backup" ]; then
+        for f in kdeglobals plasmarc kcminputrc kwinoutputconfig.json fontconfig; do
+            rm -rf "${shome:?}/.config/$f"
+            [ -e "$st/sddm-config-backup/$f" ] && cp -a "$st/sddm-config-backup/$f" "$shome/.config/$f"
+        done
+    fi
+    prev=$(cat "$st/previous-dm" 2>/dev/null || true)
+    if [ -n "$prev" ] && [ "$prev" != none ] && [ "$prev" != sddm.service ] && systemctl cat "$prev" >/dev/null 2>&1; then
+        systemctl disable sddm.service >/dev/null 2>&1 || true
+        systemctl enable "$prev" >/dev/null 2>&1 && info "login manager: sddm -> $prev"
+    fi
+
+    # account picture, if Win7Nux set it and it was not changed since
+    local user obj uhome icon pic=/usr/share/plasma/avatars/photos/Sunflower.png
+    user=$(cat "$st/user" 2>/dev/null || true)
+    if [ -e "$st/user-picture" ] && [ -n "$user" ]; then
+        icon=$(kreadconfig6 --file "/var/lib/AccountsService/users/$user" --group User --key Icon 2>/dev/null)
+        if [ "$icon" = "$pic" ] || cmp -s "$pic" "/var/lib/AccountsService/icons/$user"; then
+            obj=$(busctl call org.freedesktop.Accounts /org/freedesktop/Accounts org.freedesktop.Accounts \
+                FindUserByName s "$user" 2>/dev/null | awk '{print $2}' | tr -d '"')
+            if [ -z "$obj" ] || ! busctl call org.freedesktop.Accounts "$obj" org.freedesktop.Accounts.User \
+                SetIconFile s "" >/dev/null 2>&1; then
+                rm -f "/var/lib/AccountsService/icons/$user"
+                [ -f "/var/lib/AccountsService/users/$user" ] &&
+                    kwriteconfig6 --file "/var/lib/AccountsService/users/$user" --group User --key Icon --delete
+            fi
+        fi
+        uhome=$(getent passwd "$user" | cut -d: -f6)
+        [ -n "$uhome" ] && cmp -s "$pic" "$uhome/.face.icon" && rm -f "$uhome/.face.icon"
+    fi
+
+    # boot screen
+    if [ -f /usr/share/plymouth/themes/PlymouthVista/uninstall.sh ]; then
+        (cd /usr/share/plymouth/themes/PlymouthVista && bash ./uninstall.sh -y) || warn "PlymouthVista uninstall"
+        # its theme switch rebuilds the initramfs only with mkinitcpio
+        if ! command -v mkinitcpio >/dev/null 2>&1 && command -v dracut >/dev/null 2>&1; then
+            dracut --regenerate-all --force >/dev/null 2>&1 || warn "dracut --regenerate-all failed"
+        fi
+    fi
+
+    # AeroThemePlasma files: remove the ones no package owns, and reinstall
+    # the packages whose files it replaced (libplasma)
+    owned=$(mktemp)
+    pacman -Qlq 2>/dev/null | LC_ALL=C sort -u >"$owned"
+    pkgs=$(cat "$st"/manifest-*.txt 2>/dev/null | LC_ALL=C sort -u | LC_ALL=C comm -12 - "$owned" |
+        xargs -r pacman -Qoq 2>/dev/null | sort -u | tr '\n' ' ')
+    # icon caches generated after install (not in the manifests)
+    grep -h '^/usr/share/icons/[^/]*/' "$st"/manifest-*.txt 2>/dev/null | cut -d/ -f1-5 | sort -u |
+        while IFS= read -r f; do
+            grep -Fqx "$f/" "$owned" || rm -f "$f/icon-theme.cache"
+        done
+    for m in "$st"/manifest-*.txt; do
+        [ -f "$m" ] || continue
+        LC_ALL=C sort -u "$m" | LC_ALL=C comm -23 - "$owned" | while IFS= read -r f; do
+            case "$f" in /usr/*|/etc/*) rm -f "$f" ;; esac
+        done
+        # empty directories left behind, deepest first (never ones a package owns)
+        awk -F/ '{ p = ""; for (i = 2; i < NF; i++) { p = p "/" $i; print p "/" } }' "$m" |
+            LC_ALL=C sort -u | LC_ALL=C comm -23 - "$owned" | LC_ALL=C sort -r | while IFS= read -r f; do
+                f=${f%/}
+                case "$f" in /usr/?*/?*|/etc/?*/?*) rmdir "$f" 2>/dev/null || true ;; esac
+            done
+    done
+    rm -f "$owned"
+    if [ -n "$pkgs" ]; then
+        info "$(t "reinstalling the stock packages: $pkgs" "orijinal paketler yeniden kuruluyor: $pkgs")"
+        # shellcheck disable=SC2086  # one word per package
+        reinstall_pkgs $pkgs
+    fi
+    update-mime-database /usr/share/mime >/dev/null 2>&1 || true
+
+    # the rest of Win7Nux
+    rm -rf /usr/share/themes/Windows-7-Better /usr/local/share/wallpapers/Win7Nux /usr/local/share/win7nux
+    rm -f /usr/local/share/konsole/CommandPrompt.profile /usr/local/share/konsole/CommandPrompt.colorscheme \
+        /usr/local/share/konsole/CommandPrompt.colors
+    rm -f /usr/local/share/applications/win7nux-cmd.desktop /etc/xdg/autostart/win7nux-firstlogin.desktop
+    rm -f /etc/fonts/conf.d/50-win7nux-segoe-fallback.conf
+    f=/usr/share/icons/default/index.theme
+    if grep -qs '^Inherits=aero-drop' "$f" && ! pacman -Qo "$f" >/dev/null 2>&1; then rm -f "$f"; fi
+    rm -f /usr/local/bin/win7nux
+    rm -rf "${W7N_STATE:?}" "${W7N_LOG_DIR:?}" "${W7N_PREFIX:?}"
+}
+
+main "$@"

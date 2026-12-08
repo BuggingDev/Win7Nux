@@ -1,0 +1,205 @@
+# Win7Nux
+
+**TR:** CachyOS / Arch Linux + KDE Plasma 6 için tek komutla Windows 7 görünümü.
+**EN:** The Windows 7 look on CachyOS / Arch Linux with KDE Plasma 6, in one command.
+
+Win7Nux, wackyideas ve AeroShell ekibinin [AeroThemePlasma](https://gitgud.io/aeroshell/atp/aerothemeplasma)
+projesini kurar, her parçasını senin yerine ayarlar ve sistem güncellemelerinden sonra çalışır tutar.
+Win7Nux installs [AeroThemePlasma](https://gitgud.io/aeroshell/atp/aerothemeplasma) by wackyideas and the
+AeroShell team, configures every part of it for you and keeps it working across system updates.
+
+---
+
+## Türkçe
+
+### Kurulum
+
+Terminali aç ve şunu yapıştır (fish, bash, zsh fark etmez):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/BuggingDev/Win7Nux/main/install.sh | bash
+```
+
+`sudo` parolası bir kez sorulur, gerisi otomatik. İlk kurulum 15-30 dakika sürer; çoğu derlemedir.
+Bitince bilgisayarı yeniden başlat: giriş ekranında Windows 7 oturumu seçili gelir.
+
+Gerekenler: CachyOS ya da başka bir Arch tabanlı sistem, KDE Plasma 6.6 veya üstü, x86_64,
+`/var` altında 4 GB boş alan, internet.
+
+### Neler kurulur
+
+- **AeroThemePlasma**, kaynaktan derlenir: Aero cam efekti, Windows 7 görev çubuğu ve Başlat menüsü,
+  pencere çerçeveleri, Aero Peek, Aero Snap, Flip 3D, Windows 7 sesleri, simgeleri ve imleçleri.
+- **Giriş ekranı:** Windows 7 oturum açma ekranı (SDDM). Plasma Login Manager açıksa SDDM'ye geçilir;
+  kaldırınca eskisi geri gelir.
+- **Açılış ekranı:** Plymouth kuruluysa Windows 7 açılış animasyonu
+  ([PlymouthVista](https://github.com/furkrn/PlymouthVista)). Plymouth yoksa açılışa dokunulmaz.
+- **Segoe UI:** Bilgisayarındaki Windows bölümünden salt okunur olarak kopyalanır. Windows yoksa
+  Microsoft'un Windows 11 deneme kalıbından alınır (AUR `ttf-ms-win11-auto`). Bu depoda hiçbir
+  Microsoft dosyası yoktur.
+- **GTK uygulamaları:** Windows 7 teması ([Windows-7-Better](https://gitgud.io/Gamer95875/Windows-7-Better)).
+- **Küçük ayrıntılar:** cmd görünümlü *Komut İstemi* (`C:\Windows\system32\cmd.exe`), masaüstünde
+  Geri Dönüşüm Kutusu, Windows tuşu Başlat menüsünü açar, Başlat menüsünde Oyunlar, Win+Tab = Flip 3D,
+  Alt+Tab = Aero küçük resimler, Windows 7 animasyon hızı. Hesabının resmi yoksa Windows 7'deki gibi
+  bir resim (Plasma'nın ayçiçeği avatarı) atanır.
+
+### Hafiflik
+
+Dosya dizinleme (Baloo) ve arama eklentisi, bağış hatırlatıcısı, otomatik açık/koyu tema değiştirici,
+global menü, Samba izleyici, Discover güncelleme bildirimcisi gibi arka plan işleri kapatılır.
+Ağ, Bluetooth, güç, yazıcı ve disk servisleri açık kalır.
+
+### Oyunlar
+
+Win7Nux oyunlara dokunmaz. Tam ekran oyunlarda ekran yırtılmasına (tearing) izin verilir: en düşük
+gecikme, VRR ile uyumlu. Aero efektleri yalnızca masaüstü pencerelerinde çalışır.
+
+### Güncellemeler kendiliğinden
+
+- KDE veya Qt güncellenince pacman kancası AeroThemePlasma'yı yeniden derler (birkaç dakika,
+  `ccache` sayesinde çoğu zaman daha kısa). Senin bir şey yapman gerekmez.
+- Yeni bir Plasma ana sürümü (ör. 6.8 → 6.9) AeroThemePlasma desteklemeden gelirse **güncelleme
+  bekletilir**, Windows 7 görünümün bozulmaz. Destek gelince (genelde birkaç gün) güncelleme normal
+  geçer. Beklemek istemezsen: `sudo win7nux allow-plasma-upgrade`
+- Bir derleme yine de başarısız olursa Win7Nux birkaç saatte bir yeniden dener; o arada düz Plasma
+  açılır ve masaüstüne bildirim gelir. Düzelince Windows 7 oturumu geri gelir.
+
+### Komutlar
+
+| Komut | Ne yapar |
+| --- | --- |
+| `win7nux status` | sürümler ve son derleme sonucu |
+| `win7nux repair` | Windows 7 ayarlarını yeniden yazar |
+| `win7nux rebuild` | AeroThemePlasma'yı en yeni kaynaktan derler |
+| `win7nux update` | Win7Nux'u ve AeroThemePlasma'yı günceller |
+| `win7nux fonts [KLASÖR]` | Segoe UI'ı bir klasörden ya da Windows bölümünden kurar |
+| `win7nux allow-plasma-upgrade` | bekletilen Plasma güncellemesine bir kez izin verir |
+| `win7nux uninstall` | her şeyi kaldırır, eski ayarlarını geri getirir |
+
+Kurulum seçenekleri: `--no-plymouth`, `--no-gtk`, `--no-ms-fonts`, `--reboot`. Örnek:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/BuggingDev/Win7Nux/main/install.sh | bash -s -- --no-plymouth
+```
+
+### Kaldırma
+
+```sh
+win7nux uninstall
+```
+
+Eski KDE/GTK ayarların (`~/.local/state/win7nux/backup-original`), giriş yöneticin, giriş ekranı
+teman ve açılış ekranın geri gelir. Kopyalanan Windows yazı tipleri `/usr/local/share/fonts/win7nux`
+içinde kalır.
+
+---
+
+## English
+
+### Install
+
+Open a terminal and paste (works in fish, bash and zsh):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/BuggingDev/Win7Nux/main/install.sh | bash
+```
+
+It asks for your `sudo` password once and needs nothing else. The first install takes 15-30 minutes,
+mostly compiling. Reboot when it is done: the Windows 7 session is preselected on the login screen.
+
+Requirements: CachyOS or another Arch-based system, KDE Plasma 6.6 or newer, x86_64, 4 GB free under
+`/var`, internet.
+
+### What you get
+
+- **AeroThemePlasma**, built from source: Aero glass, the Windows 7 taskbar and Start menu, window
+  frames, Aero Peek, Aero Snap, Flip 3D, Windows 7 sounds, icons and cursors.
+- **Login screen:** the Windows 7 logon screen (SDDM). If Plasma Login Manager is active, SDDM replaces
+  it; uninstalling switches back.
+- **Boot screen:** the Windows 7 boot animation ([PlymouthVista](https://github.com/furkrn/PlymouthVista))
+  if Plymouth is installed. Without Plymouth the boot setup is left alone.
+- **Segoe UI:** copied read-only from a Windows partition on the computer, or, without Windows, taken
+  from Microsoft's Windows 11 evaluation image (AUR `ttf-ms-win11-auto`). This repository contains no
+  Microsoft files.
+- **GTK apps:** the [Windows-7-Better](https://gitgud.io/Gamer95875/Windows-7-Better) theme.
+- **Details:** a cmd-style *Command Prompt* (`C:\Windows\system32\cmd.exe`), the Recycle Bin on the
+  desktop, the Windows key opens the Start menu, Games in the Start menu, Win+Tab = Flip 3D,
+  Alt+Tab = Aero thumbnails, Windows 7 animation speed. If your account has no picture it gets one, as
+  in Windows 7 (Plasma's sunflower avatar).
+
+### Lightweight
+
+File indexing (Baloo) and its search runner, the donation reminder, the automatic light/dark theme
+switcher, the global menu service, the Samba watcher and the Discover update notifier are turned off.
+Network, Bluetooth, power, printer and disk services stay on.
+
+### Games
+
+Win7Nux does not touch games. Full screen games may tear (lowest latency, VRR friendly). The Aero
+effects only work on desktop windows.
+
+### Updates take care of themselves
+
+- After a KDE or Qt update a pacman hook rebuilds AeroThemePlasma (a few minutes, usually less thanks
+  to `ccache`).
+- If a new Plasma release (e.g. 6.8 → 6.9) arrives before AeroThemePlasma supports it, **the update is
+  paused** so the Windows 7 look does not break. Once support lands (usually within days) it installs
+  normally. To update anyway: `sudo win7nux allow-plasma-upgrade`
+- If a rebuild still fails, Win7Nux retries every few hours; meanwhile plain Plasma starts and you get
+  a notification. The Windows 7 session comes back once the rebuild works.
+
+### Commands
+
+| Command | What it does |
+| --- | --- |
+| `win7nux status` | versions and the last build result |
+| `win7nux repair` | writes the Windows 7 settings again |
+| `win7nux rebuild` | rebuilds AeroThemePlasma from the latest sources |
+| `win7nux update` | updates Win7Nux and AeroThemePlasma |
+| `win7nux fonts [DIR]` | installs Segoe UI from a folder or a Windows partition |
+| `win7nux allow-plasma-upgrade` | lets one paused Plasma upgrade through |
+| `win7nux uninstall` | removes everything and restores your previous settings |
+
+Installer options: `--no-plymouth`, `--no-gtk`, `--no-ms-fonts`, `--reboot`, passed like this:
+`curl -fsSL https://raw.githubusercontent.com/BuggingDev/Win7Nux/main/install.sh | bash -s -- --no-plymouth`
+
+### Uninstall
+
+```sh
+win7nux uninstall
+```
+
+Your previous KDE/GTK settings (`~/.local/state/win7nux/backup-original`), login manager, login screen
+theme and boot screen come back. Copied Windows fonts stay in `/usr/local/share/fonts/win7nux`.
+
+---
+
+## How it works
+
+| Piece | Where |
+| --- | --- |
+| Sources, builds, staging | `/var/lib/win7nux` (root only) |
+| Build log | `/var/log/win7nux/build.log` |
+| Scripts | `/usr/local/lib/win7nux`, command `/usr/local/bin/win7nux` |
+| pacman hooks | `/etc/pacman.d/hooks/10-win7nux-guard.hook`, `90-win7nux-rebuild.hook` |
+| Retry timer | `win7nux-heal.timer` (does nothing unless a rebuild is pending) |
+
+Every AeroThemePlasma component is compiled into a staging directory and copied into `/` with rsync,
+which replaces files by renaming, so a running KWin or Plasma never sees a half-written library.
+AeroThemePlasma replaces the files of the `libplasma` package; the hook puts them back after every
+`libplasma` update, and `win7nux uninstall` reinstalls the stock package.
+
+On top of upstream, Win7Nux changes two files of the Seven Start menu in its staging copy: it declares
+itself an application launcher (so Plasma's Windows key shortcut opens it) and shows Games in the right
+column, as Windows 7 Ultimate does.
+
+## Credits
+
+- [AeroThemePlasma](https://gitgud.io/aeroshell/atp/aerothemeplasma): wackyideas and the AeroShell
+  contributors. All of the Windows 7 look comes from their work.
+- [PlymouthVista](https://github.com/furkrn/PlymouthVista): furkrn
+- [Windows-7-Better](https://gitgud.io/Gamer95875/Windows-7-Better): Gamer95875
+- [Selawik](https://github.com/microsoft/Selawik): Microsoft (SIL OFL), fallback when Segoe UI is missing
+
+Win7Nux is not affiliated with or endorsed by Microsoft. Windows and Windows 7 are trademarks of
+Microsoft Corporation.

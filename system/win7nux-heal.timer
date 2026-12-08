@@ -1,0 +1,10 @@
+[Unit]
+Description=Win7Nux: check for a pending AeroThemePlasma rebuild
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=6h
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

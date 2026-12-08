@@ -1,0 +1,272 @@
+#!/usr/bin/env bash
+# Win7Nux: system-wide setup steps. Runs as root, called by install.sh.
+#
+#   root-setup.sh files REPO_DIR USER   install Win7Nux itself (scripts, hooks, timer, cmd)
+#   root-setup.sh gtk                   Windows 7 GTK theme (Windows-7-Better)
+#   root-setup.sh extras                wallpaper package, default cursor, font fallback
+#   root-setup.sh plymouth              Windows 7 boot screen (only if Plymouth is installed)
+#   root-setup.sh sddm USER             Windows 7 login screen, default session, SDDM
+set -Euo pipefail
+umask 022
+
+HERE=$(dirname "$(readlink -f "$0")")
+# shellcheck source=common.sh
+. "$HERE/common.sh"
+[ "$(id -u)" -eq 0 ] || die "$(t 'must run as root' 'root olarak çalışmalı')"
+ST=$W7N_STATE/state
+mkdir -p "$ST"
+
+# ---------------------------------------------------------------- files
+do_files() {
+    local repo=$1 user=$2 f
+    [ -f "$repo/lib/common.sh" ] || die "not a Win7Nux checkout: $repo"
+    install -d -m 755 "$W7N_PREFIX"
+    for f in "$repo"/lib/*.sh; do install -m 755 "$f" "$W7N_PREFIX/"; done
+    chmod 644 "$W7N_PREFIX/common.sh"
+    install -m 755 "$repo/uninstall.sh" "$W7N_PREFIX/uninstall.sh"
+    rm -rf "$W7N_PREFIX/config"
+    cp -R "$repo/config" "$W7N_PREFIX/config"
+    chmod -R u=rwX,go=rX "$W7N_PREFIX/config"
+    git -C "$repo" rev-parse --short HEAD >"$W7N_PREFIX/VERSION" 2>/dev/null || echo local >"$W7N_PREFIX/VERSION"
+    install -m 755 "$repo/bin/win7nux" /usr/local/bin/win7nux
+
+    install -d -m 755 /etc/pacman.d/hooks
+    install -m 644 "$repo/system/10-win7nux-guard.hook" "$repo/system/90-win7nux-rebuild.hook" /etc/pacman.d/hooks/
+    install -m 644 "$repo/system/win7nux-heal.service" "$repo/system/win7nux-heal.timer" /etc/systemd/system/
+    systemctl daemon-reload
+    systemctl enable win7nux-heal.timer >/dev/null 2>&1 || warn "could not enable win7nux-heal.timer"
+    systemctl start win7nux-heal.timer >/dev/null 2>&1 || true
+
+    # Windows 7 style "Command Prompt" (Konsole profile + menu entry)
+    install -d -m 755 /usr/local/share/konsole /usr/local/share/applications /usr/local/share/win7nux
+    install -m 644 "$repo/config/konsole/CommandPrompt.profile" "$repo/config/konsole/CommandPrompt.colorscheme" /usr/local/share/konsole/
+    install -m 644 "$repo/config/win7nux-cmd.desktop" /usr/local/share/applications/
+    install -m 644 "$repo/config/cmd-bashrc" /usr/local/share/win7nux/cmd-bashrc
+    install -m 644 "$repo/config/win7nux-firstlogin.desktop" /etc/xdg/autostart/
+
+    echo "$user" >"$ST/user"
+}
+
+# ------------------------------------------------------------------ gtk
+do_gtk() {
+    local src=$W7N_STATE/src/Windows-7-Better dest=/usr/share/themes/Windows-7-Better tmp
+    if [ -d "$src/.git" ]; then
+        timeout 300 git -C "$src" pull -q --ff-only || warn "Windows-7-Better: update failed, using the old copy"
+    else
+        rm -rf "$src"
+        timeout 600 git clone -q --depth 1 https://gitgud.io/Gamer95875/Windows-7-Better.git "$src" ||
+            die "could not download the Windows-7-Better GTK theme"
+    fi
+    tmp=$(mktemp -d /usr/share/themes/.win7nux.XXXXXX)
+    rsync -a --exclude .git --exclude screenshots --exclude '*.md' "$src/" "$tmp/"
+    chmod -R u=rwX,go=rX "$tmp"
+    chmod 755 "$tmp"
+    rm -rf "$dest"
+    mv "$tmp" "$dest"
+    info "GTK: $dest"
+}
+
+# --------------------------------------------------------------- extras
+do_extras() {
+    local bg=/usr/share/sddm/themes/sddm-theme-mod/background wp=/usr/local/share/wallpapers/Win7Nux
+    # Wallpaper package from AeroThemePlasma's Windows 7 logon background
+    if [ -f "$bg" ]; then
+        install -d -m 755 "$wp/contents/images"
+        install -m 644 "$bg" "$wp/contents/images/1360x768.jpg"
+        install -m 644 "$bg" "$wp/contents/screenshot.jpg"
+        install -m 644 "$W7N_PREFIX/config/wallpaper-metadata.json" "$wp/metadata.json"
+    fi
+    # Default cursor for X11 apps (only if no package owns the file)
+    local f=/usr/share/icons/default/index.theme
+    if ! pacman -Qo "$f" >/dev/null 2>&1; then
+        install -d -m 755 /usr/share/icons/default
+        printf '[Icon Theme]\nInherits=aero-drop\n' >"$f"
+    fi
+    # If Segoe UI is missing, prefer Selawik (its metric-compatible stand-in)
+    install -m 644 "$W7N_PREFIX/config/50-win7nux-segoe-fallback.conf" /etc/fonts/conf.d/50-win7nux-segoe-fallback.conf
+    fc-cache -s >/dev/null 2>&1 || true
+}
+
+# ------------------------------------------------------------- plymouth
+# The boot screen lives in the initramfs: rebuild it with whatever this
+# system uses (CachyOS: mkinitcpio by default, dracut on some installs).
+rebuild_initramfs() {
+    local log=$W7N_LOG_DIR/initramfs.log
+    mkdir -p "$W7N_LOG_DIR"
+    if command -v mkinitcpio >/dev/null 2>&1; then
+        mkinitcpio -P >"$log" 2>&1 && return 0
+    elif command -v dracut >/dev/null 2>&1; then
+        dracut --regenerate-all --force >"$log" 2>&1 && return 0
+    else
+        echo "no mkinitcpio or dracut" >"$log"
+    fi
+    warn "$(t "could not rebuild the initramfs (see $log); the new boot screen shows after the next kernel update" \
+        "initramfs yenilenemedi (bkz. $log); yeni açılış ekranı bir sonraki çekirdek güncellemesinden sonra görünür")"
+    return 0
+}
+
+do_plymouth() {
+    command -v plymouth-set-default-theme >/dev/null 2>&1 || { info "Plymouth not installed, skipped"; return 0; }
+    local src=$W7N_STATE/src/PlymouthVista work k v
+    if [ -d "$src/.git" ]; then
+        timeout 300 git -C "$src" pull -q --ff-only || true
+    else
+        rm -rf "$src"
+        timeout 600 git clone -q --depth 1 https://github.com/furkrn/PlymouthVista.git "$src" ||
+            { warn "could not download PlymouthVista"; return 1; }
+    fi
+    # The theme to go back to on uninstall: the one from before Win7Nux (a
+    # reinstall must not record PlymouthVista itself)
+    local old
+    if [ ! -s "$ST/previous-plymouth-theme" ]; then
+        old=$(plymouth-set-default-theme 2>/dev/null || true)
+        [ -n "$old" ] && [ "$old" != PlymouthVista ] && echo "$old" >"$ST/previous-plymouth-theme"
+    fi
+    old=$(cat "$ST/previous-plymouth-theme" 2>/dev/null || true)
+    work=$(mktemp -d /tmp/win7nux-plymouth.XXXXXX)
+    rsync -a --exclude .git "$src/" "$work/PlymouthVista/"
+    (
+        cd "$work/PlymouthVista" || exit 1
+        chmod +x ./*.sh
+        ./compile.sh
+        [ -n "$old" ] && ./pv_conf.sh -s OldPlymouthTheme -v "$old" -i "$PWD/PlymouthVista.script" >/dev/null 2>&1
+        # Windows 7 mode, no extra systemd services, no boot slowdown
+        for kv in UseLegacyBootScreen=0 UseShadow=1 AuthuiStyle=7 Pref=0 UseHibernation=0 BootSlowdown=0 DisableWall=0; do
+            k=${kv%%=*} v=${kv#*=}
+            ./pv_conf.sh -s "$k" -v "$v" -i "$PWD/PlymouthVista.script" >/dev/null 2>&1 || true
+        done
+        # -n: install only; the theme switch and initramfs rebuild follow below
+        ./install.sh -s -q -o -n
+    ) || { rm -rf "$work"; warn "PlymouthVista install failed"; return 1; }
+    rm -rf "$work"
+    plymouth-set-default-theme PlymouthVista || { warn "plymouth-set-default-theme PlymouthVista failed"; return 1; }
+    rebuild_initramfs
+    # Its installer enables a boot "slowdown" unit by mistake (it checks a key
+    # that does not exist); with BootSlowdown=0 the unit only costs boot time.
+    if [ -f /etc/systemd/system/plymouth-vista-slow-boot-animation.service ]; then
+        systemctl disable plymouth-vista-slow-boot-animation.service >/dev/null 2>&1 || true
+        rm -f /etc/systemd/system/plymouth-vista-slow-boot-animation.service
+        systemctl daemon-reload
+    fi
+    info "$(t 'boot screen: PlymouthVista (Windows 7)' 'açılış ekranı: PlymouthVista (Windows 7)')"
+}
+
+# ----------------------------------------------------------------- sddm
+SDDM_SESSION=$ATP_SESSION_FILE
+sddm_files() { # every SDDM config file, in the order SDDM reads them
+    local f
+    for f in /usr/lib/sddm/sddm.conf.d/*.conf; do [ -f "$f" ] && echo "$f"; done | LC_ALL=C sort
+    for f in /etc/sddm.conf.d/*.conf; do [ -f "$f" ] && echo "$f"; done | LC_ALL=C sort
+    [ -f /etc/sddm.conf ] && echo /etc/sddm.conf
+    return 0
+}
+sddm_get() { # group key -> effective value
+    local f v out=""
+    while IFS= read -r f; do
+        v=$(kreadconfig6 --file "$f" --group "$1" --key "$2" 2>/dev/null)
+        [ -n "$v" ] && out=$v
+    done < <(sddm_files)
+    printf '%s' "$out"
+}
+sddm_set() { # group key value: kde_settings.conf, plus any /etc file that already sets it
+    local f
+    kwriteconfig6 --file /etc/sddm.conf.d/kde_settings.conf --group "$1" --key "$2" -- "$3"
+    for f in /etc/sddm.conf.d/*.conf /etc/sddm.conf; do
+        [ -f "$f" ] && [ "$f" != /etc/sddm.conf.d/kde_settings.conf ] || continue
+        [ -n "$(kreadconfig6 --file "$f" --group "$1" --key "$2" 2>/dev/null)" ] &&
+            kwriteconfig6 --file "$f" --group "$1" --key "$2" -- "$3"
+    done
+    return 0
+}
+
+# Windows 7 gives every account a picture (Start menu, logon screen). If this
+# user has none, use Plasma's sunflower avatar, the closest to Windows 7's.
+user_picture() { # user home
+    local user=$1 uhome=$2 pic=/usr/share/plasma/avatars/photos/Sunflower.png obj
+    [ -f "$pic" ] || return 0
+    [ -e "/var/lib/AccountsService/icons/$user" ] || [ -e "$uhome/.face.icon" ] && return 0
+    [ -n "$(kreadconfig6 --file "/var/lib/AccountsService/users/$user" --group User --key Icon 2>/dev/null)" ] && return 0
+    # AccountsService (login screen), and ~/.face.icon (Plasma), as Plasma's Users page does
+    obj=$(busctl call org.freedesktop.Accounts /org/freedesktop/Accounts org.freedesktop.Accounts \
+        FindUserByName s "$user" 2>/dev/null | awk '{print $2}' | tr -d '"')
+    if [ -z "$obj" ] || ! busctl call org.freedesktop.Accounts "$obj" org.freedesktop.Accounts.User \
+        SetIconFile s "$pic" >/dev/null 2>&1; then
+        install -D -m 644 "$pic" "/var/lib/AccountsService/icons/$user" || return 0
+        install -d -m 700 /var/lib/AccountsService/users
+        kwriteconfig6 --file "/var/lib/AccountsService/users/$user" --group User --key Icon "/var/lib/AccountsService/icons/$user"
+    fi
+    install -m 644 -o "$user" -g "$(id -gn "$user")" "$pic" "$uhome/.face.icon"
+    touch "$ST/user-picture"
+    return 0
+}
+
+do_sddm() {
+    local user=$1 uhome shome env cur f
+    uhome=$(getent passwd "$user" | cut -d: -f6)
+    [ -n "$uhome" ] || die "unknown user $user"
+    [ -d /usr/share/sddm/themes/sddm-theme-mod ] || die "sddm-theme-mod missing (AeroThemePlasma build incomplete)"
+    install -d -m 755 /etc/sddm.conf.d
+
+    # Remember the values this changes, for uninstall.sh (first run only)
+    local gk
+    if [ ! -e "$ST/previous-sddm.txt" ]; then
+        for gk in Theme/Current Theme/CursorTheme Theme/CursorSize Theme/Font Autologin/Session; do
+            printf '%s=%s\n' "$gk" "$(sddm_get "${gk%%/*}" "${gk#*/}")"
+        done >"$ST/previous-sddm.txt"
+    fi
+    env=$(sddm_get General GreeterEnvironment | tr ',' '\n' | grep -v -e '^QML_DISABLE_DISTANCEFIELD=' -e '^$' | paste -sd, -)
+    sddm_set General GreeterEnvironment "${env:+$env,}QML_DISABLE_DISTANCEFIELD=1"
+    sddm_set Theme Current sddm-theme-mod
+    sddm_set Theme CursorTheme aero-drop
+    sddm_set Theme CursorSize 32
+    sddm_set Theme Font "Segoe UI,9,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
+    # Automatic login (if configured) also goes to the Windows 7 session
+    [ -n "$(sddm_get Autologin User)" ] && sddm_set Autologin Session aerothemeplasma.desktop
+
+    # Greeter uses the same screen layout, fonts and cursor as the user
+    shome=$(getent passwd sddm | cut -d: -f6)
+    if [ -n "$shome" ] && [ -d "$shome" ]; then
+        install -d -o sddm -g sddm -m 755 "$shome/.config"
+        if [ ! -d "$ST/sddm-config-backup" ]; then   # for uninstall.sh (first run only)
+            mkdir -p "$ST/sddm-config-backup"
+            for f in kdeglobals plasmarc kcminputrc kwinoutputconfig.json fontconfig; do
+                [ -e "$shome/.config/$f" ] && cp -a "$shome/.config/$f" "$ST/sddm-config-backup/$f"
+            done
+        fi
+        for f in kdeglobals plasmarc kcminputrc kwinoutputconfig.json; do
+            [ -f "$uhome/.config/$f" ] && install -o sddm -g sddm -m 644 "$uhome/.config/$f" "$shome/.config/$f"
+        done
+        if [ -d "$uhome/.config/fontconfig" ]; then
+            rm -rf "$shome/.config/fontconfig"
+            cp -R "$uhome/.config/fontconfig" "$shome/.config/fontconfig"
+            chown -R sddm:sddm "$shome/.config/fontconfig"
+        fi
+        # Windows 7 session preselected for this user
+        kwriteconfig6 --file "$shome/state.conf" --group Last --key Session "$SDDM_SESSION"
+        kwriteconfig6 --file "$shome/state.conf" --group Last --key User "$user"
+        chown sddm:sddm "$shome/state.conf"
+    fi
+
+    user_picture "$user" "$uhome"
+
+    # AeroThemePlasma's login screen needs SDDM (not Plasma Login Manager)
+    cur=""
+    [ -L /etc/systemd/system/display-manager.service ] &&
+        cur=$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")
+    if [ "$cur" != sddm.service ]; then
+        [ -e "$ST/previous-dm" ] || echo "${cur:-none}" >"$ST/previous-dm"
+        [ -n "$cur" ] && systemctl disable "$cur" >/dev/null 2>&1
+        systemctl enable sddm.service >/dev/null 2>&1 || die "could not enable sddm.service"
+        info "$(t "login manager: ${cur:-none} -> sddm (after reboot)" "giriş yöneticisi: ${cur:-yok} -> sddm (yeniden başlatınca)")"
+    fi
+    return 0
+}
+
+case "${1:-}" in
+    files) do_files "${2:?repo dir}" "${3:?user}" ;;
+    gtk) do_gtk ;;
+    extras) do_extras ;;
+    plymouth) do_plymouth ;;
+    sddm) do_sddm "${2:?user}" ;;
+    *) die "usage: $0 files|gtk|extras|plymouth|sddm" ;;
+esac

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Command Prompt
+Name[tr]=Komut İstemi
+Comment=Windows 7 style command prompt
+Comment[tr]=Windows 7 tarzı komut istemi
+Exec=konsole --hide-tabbar --hide-menubar --hide-toolbars --profile CommandPrompt
+Icon=utilities-terminal
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=cmd;terminal;console;

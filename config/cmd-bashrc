@@ -1,0 +1,19 @@
+# Win7Nux "Command Prompt": bash with a Windows 7 cmd.exe look.
+# Used by the Konsole profile "Command Prompt" (bash --rcfile this-file).
+
+__w7n_prompt() {
+    local p=$PWD
+    case "$p" in
+        "$HOME"*) p="/Users/$USER${p#"$HOME"}" ;;
+    esac
+    p=${p//\//\\\\}
+    PS1="C:${p}> "
+}
+PROMPT_COMMAND=__w7n_prompt
+
+alias cls='clear'
+alias dir='ls -la'
+alias ls='ls --color=auto'
+
+printf 'Microsoft Windows [Version 6.1.7601]\n'
+printf 'Copyright (c) 2009 Microsoft Corporation.  All rights reserved.\n\n'

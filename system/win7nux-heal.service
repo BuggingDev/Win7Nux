@@ -1,0 +1,11 @@
+[Unit]
+Description=Win7Nux: retry a pending AeroThemePlasma rebuild
+ConditionPathExists=/var/lib/win7nux/state/needs-rebuild
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/win7nux/build-atp.sh --heal
+Nice=10
+IOSchedulingClass=idle

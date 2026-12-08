@@ -1,0 +1,22 @@
+# Keep the targets in sync with W7N_ABI_PKGS in lib/common.sh.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = libplasma
+Target = kwin
+Target = plasma-workspace
+Target = plasma-desktop
+Target = kdecoration
+Target = plasma5support
+Target = plasma-activities
+Target = layer-shell-qt
+Target = qt6-base
+Target = qt6-declarative
+Target = qt6-wayland
+Target = qt6-5compat
+
+[Action]
+Description = Win7Nux: updating AeroThemePlasma for the new KDE/Qt packages (can take a few minutes)...
+When = PostTransaction
+Exec = /usr/local/lib/win7nux/build-atp.sh --hook

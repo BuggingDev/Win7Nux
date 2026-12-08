@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# win7nux: manage the Windows 7 look (Win7Nux + AeroThemePlasma).
+set -uo pipefail
+
+# shellcheck source=../lib/common.sh
+. /usr/local/lib/win7nux/common.sh
+
+as_root() { if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi; }
+not_root() {
+    [ "$(id -u)" -ne 0 ] || die "$(t 'run this as your normal user (without sudo)' 'bunu sudo olmadan, kendi kullanıcınla çalıştır')"
+}
+
+usage() {
+    cat <<EOF
+win7nux $(cat "$W7N_PREFIX/VERSION" 2>/dev/null)
+
+  win7nux status                 $(t 'show versions and the last build result' 'sürümleri ve son derleme sonucunu göster')
+  win7nux repair                 $(t 'write the Windows 7 settings again and reinstall the last build' 'Windows 7 ayarlarını yeniden yaz, son derlemeyi yeniden kur')
+  win7nux rebuild                $(t 'rebuild AeroThemePlasma from the latest sources' 'AeroThemePlasma'"'"'yı en yeni kaynaktan yeniden derle')
+  win7nux update                 $(t 'update Win7Nux itself and AeroThemePlasma' 'Win7Nux'"'"'u ve AeroThemePlasma'"'"'yı güncelle')
+  win7nux fonts [DIR]            $(t 'install Segoe UI etc. from DIR or a Windows partition' 'Segoe UI vb. yazı tiplerini DIR klasöründen ya da Windows bölümünden kur')
+  win7nux allow-plasma-upgrade   $(t 'let one paused Plasma upgrade through' 'bekletilen Plasma güncellemesine bir kez izin ver')
+  win7nux log                    $(t 'show the last build log' 'son derleme kaydını göster')
+  win7nux uninstall              $(t 'remove Win7Nux and AeroThemePlasma' 'Win7Nux ve AeroThemePlasma'"'"'yı kaldır')
+EOF
+}
+
+cmd=${1:-help}
+[ $# -gt 0 ] && shift
+case "$cmd" in
+    status)
+        st=$W7N_STATE/state
+        echo "Win7Nux:          $(cat "$W7N_PREFIX/VERSION" 2>/dev/null || echo '?')"
+        echo "KDE Plasma:       $(pacman -Q plasma-workspace 2>/dev/null | awk '{print $2}')"
+        echo "AeroThemePlasma:  $(cat "$st/branch" 2>/dev/null || echo '?')"
+        echo "$(t 'Status:          ' 'Durum:           ') $(cat "$st/status" 2>/dev/null || echo '?')  ($(t 'last build' 'son derleme'): $(cat "$st/last-build" 2>/dev/null || echo '-'))"
+        if [ -s "$st/failed" ]; then
+            echo "$(t 'Failed parts:    ' 'Derlenemeyen:    ') $(tr '\n' ' ' <"$st/failed")"
+        fi
+        [ -e "$W7N_STATE/allow-plasma-upgrade" ] && t 'A Plasma upgrade is allowed once.' 'Bir Plasma güncellemesine bir kez izin verildi.' && echo
+        for c in "${ATP_COMPONENTS[@]}"; do
+            n=${c%%|*}
+            printf '  %-28s %s\n' "$n" "$(cut -c1-12 "$st/$n.commit" 2>/dev/null || echo '-')"
+        done
+        ;;
+    repair)
+        not_root
+        "$W7N_PREFIX/apply-user.sh" && as_root "$W7N_PREFIX/build-atp.sh" --sync &&
+            msg "$(t 'Done. Log out and back in.' 'Tamam. Oturumu kapatıp yeniden aç.')"
+        ;;
+    rebuild)
+        as_root "$W7N_PREFIX/build-atp.sh" --force
+        ;;
+    update)
+        not_root
+        tmp=$(mktemp -d "${TMPDIR:-/tmp}/win7nux.XXXXXX")
+        git clone -q --depth 1 "$W7N_REPO_URL" "$tmp/Win7Nux" || die "$(t 'download failed' 'indirme başarısız')"
+        bash "$tmp/Win7Nux/install.sh" "$@"
+        rc=$?
+        rm -rf "$tmp"
+        exit $rc
+        ;;
+    fonts)
+        as_root "$W7N_PREFIX/fonts.sh" --user "${SUDO_USER:-$USER}" "$@"
+        case $? in
+            0) msg "$(t 'Segoe UI is installed.' 'Segoe UI kurulu.')" ;;
+            *) die "$(t 'No Windows fonts found. Give a folder with segoeui.ttf: win7nux fonts /path/to/Fonts' \
+                'Windows yazı tipi bulunamadı. segoeui.ttf içeren klasörü ver: win7nux fonts /yol/Fonts')" ;;
+        esac
+        ;;
+    allow-plasma-upgrade)
+        as_root touch "$W7N_STATE/allow-plasma-upgrade" &&
+            msg "$(t 'The next Plasma upgrade will not be paused. Update now (sudo pacman -Syu).' \
+                'Sıradaki Plasma güncellemesi bekletilmeyecek. Şimdi güncelle (sudo pacman -Syu).')"
+        ;;
+    log)
+        ${PAGER:-less} "$W7N_LOG_DIR/build.log"
+        ;;
+    uninstall)
+        not_root
+        exec "$W7N_PREFIX/uninstall.sh" "$@"
+        ;;
+    help|-h|--help)
+        usage
+        ;;
+    *)
+        usage
+        exit 1
+        ;;
+esac

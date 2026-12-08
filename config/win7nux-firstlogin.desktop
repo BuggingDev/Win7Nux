@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Win7Nux first login setup
+Exec=/usr/local/lib/win7nux/first-login.sh
+OnlyShowIn=KDE;
+NoDisplay=true
+X-KDE-autostart-phase=2
+X-KDE-StartupNotify=false

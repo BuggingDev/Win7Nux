@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# Win7Nux installer: the Windows 7 look on CachyOS / Arch Linux with KDE Plasma 6,
+# built on AeroThemePlasma. Run it as your normal user; it asks for the sudo
+# password once and needs no other input.
+#
+#   curl -fsSL https://raw.githubusercontent.com/BuggingDev/Win7Nux/main/install.sh | bash
+#
+# Options: --no-plymouth  keep the current boot screen
+#          --no-gtk       keep the current GTK theme
+#          --no-ms-fonts  never download Microsoft fonts from Microsoft's image
+#          --reboot       reboot when done
+#
+# Everything is inside main() so that "curl | bash" runs nothing until the
+# whole file has arrived.
+
+main() {
+    set -Euo pipefail
+
+    # ------------------------------------------------ fetch the repository
+    local self=${BASH_SOURCE[0]:-} here=""
+    if [ -n "$self" ] && [ -f "$self" ]; then
+        here=$(cd "$(dirname "$self")" && pwd)
+    fi
+    if [ -z "$here" ] || [ ! -f "$here/lib/common.sh" ]; then
+        echo "==> Win7Nux: downloading..."
+        command -v git >/dev/null 2>&1 || sudo pacman -S --needed --noconfirm git
+        local tmp
+        tmp=$(mktemp -d "${TMPDIR:-/tmp}/win7nux.XXXXXX")
+        git clone -q --depth 1 https://github.com/BuggingDev/Win7Nux.git "$tmp/Win7Nux" || {
+            echo "==> ERROR: could not download Win7Nux from GitHub" >&2
+            exit 1
+        }
+        exec bash "$tmp/Win7Nux/install.sh" "$@" </dev/null
+    fi
+
+    # shellcheck source=lib/common.sh
+    . "$here/lib/common.sh"
+
+    local opt_plymouth=1 opt_gtk=1 opt_msfonts=1 opt_reboot=0 a
+    for a in "$@"; do
+        case "$a" in
+            --no-plymouth) opt_plymouth=0 ;;
+            --no-gtk) opt_gtk=0 ;;
+            --no-ms-fonts) opt_msfonts=0 ;;
+            --reboot) opt_reboot=1 ;;
+            -h|--help) sed -n '2,13p' "$here/install.sh"; exit 0 ;;
+            *) die "$(t "unknown option: $a" "bilinmeyen seçenek: $a")" ;;
+        esac
+    done
+
+    # ------------------------------------------------------- preflight
+    if [ "$(id -u)" -eq 0 ]; then
+        if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
+            exec sudo -u "$SUDO_USER" -H bash "$here/install.sh" "$@"
+        fi
+        die "$(t 'run the installer as your normal user, not root' 'kurulumu root ile değil, kendi kullanıcınla çalıştır')"
+    fi
+    command -v pacman >/dev/null 2>&1 || die "$(t 'Win7Nux needs CachyOS or another Arch-based system' 'Win7Nux için CachyOS ya da Arch tabanlı bir sistem gerekli')"
+    [ "$(uname -m)" = x86_64 ] || die "x86_64 only"
+    command -v sudo >/dev/null 2>&1 || die "sudo is required"
+    local free_gb
+    free_gb=$(df -Pk /var | awk 'NR == 2 {print int($4 / 1048576)}')
+    [ "${free_gb:-0}" -ge 4 ] || die "$(t 'at least 4 GB free space is needed under /var' '/var altında en az 4 GB boş alan gerekli')"
+    # (gitgud.io answers plain web requests from scripts with 403; git works)
+    if command -v git >/dev/null 2>&1; then
+        local try reach=0
+        for try in 1 2 3; do
+            if timeout 45 git ls-remote --heads "$ATP_TOP_URL" >/dev/null 2>&1; then reach=1; break; fi
+            [ "$try" -lt 3 ] && sleep 10
+        done
+        [ "$reach" = 1 ] ||
+            die "$(t 'no connection to gitgud.io (AeroThemePlasma source); try again later' 'gitgud.io adresine (AeroThemePlasma kaynağı) bağlanılamıyor; biraz sonra yeniden dene')"
+    fi
+
+    local logdir=${XDG_CACHE_HOME:-$HOME/.cache}/win7nux
+    mkdir -p "$logdir"
+    LOGF=$logdir/install-$(date +%Y%m%d-%H%M%S).log
+
+    msg "Win7Nux: $(t 'Windows 7 look for KDE Plasma' 'KDE Plasma için Windows 7 görünümü')"
+    info "$(t 'Your sudo password is asked once; everything else is automatic.' 'sudo parolan bir kez sorulur; gerisi otomatik.')"
+    sudo -v || die "sudo"
+    ( while sleep 50; do sudo -n -v 2>/dev/null || exit; kill -0 "$$" 2>/dev/null || exit; done ) &
+    W7N_KEEPALIVE=$!
+    trap 'kill "$W7N_KEEPALIVE" 2>/dev/null' EXIT
+
+    # -------------------------------------------------------- packages
+    msg "$(t 'Updating the system and installing packages' 'Sistem güncelleniyor, paketler kuruluyor')"
+    local pkgs=(git cmake extra-cmake-modules ninja curl unzip qt6-virtualkeyboard qt6-multimedia
+        qt6-5compat qt6-wayland plasma-wayland-protocols wayland-protocols vulkan-headers plasma5support
+        kvantum sddm sddm-kcm base-devel plasma-nm plasma-pa plasma-workspace plasma-desktop
+        rsync ccache konsole dolphin ttf-cascadia-code)
+    pacman -Q plasma-workspace >/dev/null 2>&1 || pkgs+=(plasma-meta)
+    if [ "$opt_plymouth" = 1 ] && pacman -Q plymouth >/dev/null 2>&1; then pkgs+=(imagemagick); fi
+    local attempt ok=0
+    for attempt in 1 2 3; do   # mirrors time out now and then
+        if sudo pacman -Syu --needed --noconfirm "${pkgs[@]}" 2>&1 | tee -a "$LOGF"; then
+            ok=1
+            break
+        fi
+        [ "$attempt" -lt 3 ] && warn "$(t "pacman failed (try $attempt/3), retrying" "pacman başarısız (deneme $attempt/3), tekrar deneniyor")" && sleep 15
+    done
+    [ "$ok" = 1 ] || die "$(t "pacman failed, see $LOGF" "pacman hata verdi, bkz. $LOGF")"
+
+    # ---------------------------------------------- Win7Nux and AeroThemePlasma
+    msg "$(t 'Installing Win7Nux' 'Win7Nux kuruluyor')"
+    sudo bash "$here/lib/root-setup.sh" files "$here" "$USER" 2>&1 | tee -a "$LOGF" ||
+        die "$(t "setup failed, see $LOGF" "kurulum hata verdi, bkz. $LOGF")"
+
+    msg "$(t 'Building AeroThemePlasma (10-20 minutes the first time)' 'AeroThemePlasma derleniyor (ilk seferde 10-20 dakika)')"
+    if ! sudo "$W7N_PREFIX/build-atp.sh" --install 2>&1 | tee -a "$LOGF"; then
+        die "$(t "build failed; run the installer again. Log: $W7N_LOG_DIR/build.log" \
+            "derleme başarısız; kurulumu yeniden çalıştır. Kayıt: $W7N_LOG_DIR/build.log")"
+    fi
+
+    # ------------------------------------------------------------ fonts
+    msg "$(t 'Fonts (Segoe UI)' 'Yazı tipleri (Segoe UI)')"
+    if ! sudo "$W7N_PREFIX/fonts.sh" --user "$USER" 2>&1 | tee -a "$LOGF"; then
+        if [ "$opt_msfonts" = 1 ] && command -v paru >/dev/null 2>&1; then
+            info "$(t 'No Windows partition found: fetching the fonts from Microsoft'"'"'s Windows 11 image (AUR ttf-ms-win11-auto, a few minutes)...' \
+                'Windows bölümü bulunamadı: yazı tipleri Microsoft'"'"'un Windows 11 kalıbından alınıyor (AUR ttf-ms-win11-auto, birkaç dakika)...')"
+            timeout 45m paru -S --needed --noconfirm --skipreview ttf-ms-win11-auto </dev/null >>"$LOGF" 2>&1 ||
+                warn "$(t 'Microsoft font download failed' 'Microsoft yazı tipi indirmesi başarısız')"
+        fi
+        if [ -z "$(fc-list ':family=Segoe UI' family)" ]; then
+            command -v paru >/dev/null 2>&1 &&
+                timeout 15m paru -S --needed --noconfirm --skipreview ttf-selawik </dev/null >>"$LOGF" 2>&1
+            warn "$(t 'Segoe UI not found; using Selawik instead. For the exact look later: win7nux fonts /path/to/Windows/Fonts' \
+                'Segoe UI bulunamadı; yerine Selawik kullanılıyor. Birebir görünüm için sonra: win7nux fonts /yol/Windows/Fonts')"
+        fi
+    fi
+
+    # ----------------------------------------------------------- extras
+    if [ "$opt_gtk" = 1 ]; then
+        msg "$(t 'GTK theme' 'GTK teması')"
+        sudo bash "$W7N_PREFIX/root-setup.sh" gtk 2>&1 | tee -a "$LOGF" || warn "GTK theme"
+    fi
+    if [ "$opt_plymouth" = 1 ] && pacman -Q plymouth >/dev/null 2>&1; then
+        msg "$(t 'Boot screen' 'Açılış ekranı')"
+        sudo bash "$W7N_PREFIX/root-setup.sh" plymouth 2>&1 | tee -a "$LOGF" || warn "Plymouth"
+    fi
+    sudo bash "$W7N_PREFIX/root-setup.sh" extras 2>&1 | tee -a "$LOGF" || warn "extras"
+
+    msg "$(t 'Windows 7 settings' 'Windows 7 ayarları')"
+    bash "$W7N_PREFIX/apply-user.sh" 2>&1 | tee -a "$LOGF" ||
+        die "$(t "settings failed, see $LOGF" "ayarlar yazılamadı, bkz. $LOGF")"
+
+    msg "$(t 'Login screen' 'Giriş ekranı')"
+    sudo bash "$W7N_PREFIX/root-setup.sh" sddm "$USER" 2>&1 | tee -a "$LOGF" ||
+        die "$(t "login screen setup failed, see $LOGF" "giriş ekranı ayarlanamadı, bkz. $LOGF")"
+
+    echo
+    msg "$(t 'Done. Reboot and log in: the Windows 7 session is preselected.' 'Bitti. Yeniden başlat ve giriş yap: Windows 7 oturumu seçili gelir.')"
+    info "$(t 'After KDE updates AeroThemePlasma is rebuilt automatically. Help: win7nux' \
+        'KDE güncellemelerinden sonra AeroThemePlasma kendiliğinden yeniden derlenir. Yardım: win7nux')"
+    if [ "$opt_reboot" = 1 ]; then
+        sudo systemctl reboot
+    fi
+}
+
+main "$@"

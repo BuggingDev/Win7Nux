@@ -20,7 +20,7 @@ Terminali aç ve şunu yapıştır (fish, bash, zsh fark etmez):
 curl -fsSL https://raw.githubusercontent.com/BuggingDev/Win7Nux/main/install.sh | bash
 ```
 
-`sudo` parolası bir kez sorulur, gerisi otomatik. İlk kurulum 15-30 dakika sürer; çoğu derlemedir.
+`sudo` parolası bir kez sorulur, gerisi otomatik. İlk kurulum 5-15 dakika sürer; çoğu derlemedir.
 Bitince bilgisayarı yeniden başlat: giriş ekranında Windows 7 oturumu seçili gelir.
 
 Gerekenler: CachyOS ya da başka bir Arch tabanlı sistem, KDE Plasma 6.6 veya üstü, x86_64,
@@ -104,7 +104,7 @@ Open a terminal and paste (works in fish, bash and zsh):
 curl -fsSL https://raw.githubusercontent.com/BuggingDev/Win7Nux/main/install.sh | bash
 ```
 
-It asks for your `sudo` password once and needs nothing else. The first install takes 15-30 minutes,
+It asks for your `sudo` password once and needs nothing else. The first install takes 5-15 minutes,
 mostly compiling. Reboot when it is done: the Windows 7 session is preselected on the login screen.
 
 Requirements: CachyOS or another Arch-based system, KDE Plasma 6.6 or newer, x86_64, 4 GB free under

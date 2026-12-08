@@ -106,7 +106,7 @@ main() {
     sudo bash "$here/lib/root-setup.sh" files "$here" "$USER" 2>&1 | tee -a "$LOGF" ||
         die "$(t "setup failed, see $LOGF" "kurulum hata verdi, bkz. $LOGF")"
 
-    msg "$(t 'Building AeroThemePlasma (10-20 minutes the first time)' 'AeroThemePlasma derleniyor (ilk seferde 10-20 dakika)')"
+    msg "$(t 'Building AeroThemePlasma (5-15 minutes the first time)' 'AeroThemePlasma derleniyor (ilk seferde 5-15 dakika)')"
     if ! sudo "$W7N_PREFIX/build-atp.sh" --install 2>&1 | tee -a "$LOGF"; then
         die "$(t "build failed; run the installer again. Log: $W7N_LOG_DIR/build.log" \
             "derleme başarısız; kurulumu yeniden çalıştır. Kayıt: $W7N_LOG_DIR/build.log")"

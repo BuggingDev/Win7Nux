@@ -127,6 +127,9 @@ do_plymouth() {
     rsync -a --exclude .git "$src/" "$work/PlymouthVista/"
     (
         cd "$work/PlymouthVista" || exit 1
+        # ImageMagick looks formats up with locale case rules: under a Turkish
+        # locale "info:" becomes "İNFO" and every boot screen text image fails.
+        export LC_ALL=C.UTF-8
         chmod +x ./*.sh
         ./compile.sh
         [ -n "$old" ] && ./pv_conf.sh -s OldPlymouthTheme -v "$old" -i "$PWD/PlymouthVista.script" >/dev/null 2>&1

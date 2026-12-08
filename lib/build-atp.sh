@@ -171,6 +171,9 @@ build_commit() { # name commit "extra cmake options" clean(0|1)
 #    System Monitor while TuxManager7 is missing)
 #  - "Computer" in the Start menu opens Explorer on the Computer page instead
 #    of the file manager at / (which it still does while Explorer is missing)
+#  - the volume flyout lists every application with its own slider, as
+#    Windows 11's does, in Windows 7's style and without microphone controls
+#    (config/volume); the Volume Mixer window shows no microphone either
 local_fixes() { # name
     local d=$STG/$1/usr/share/plasma/plasmoids/io.gitgud.wackyideas.SevenStart f
     local tm='command -v taskmgr >/dev/null \&\& kstart taskmgr || kstart plasma-systemmonitor'
@@ -196,6 +199,26 @@ local_fixes() { # name
     if [ -f "$f" ] && ! grep -q 'kstart explorer' "$f"; then
         sed -i "/executableString: \"file:\/\/\/\.\",/,/executeProgram:/{s#\"file:///\.\",#\"$ex\",#;s#executeProgram: false#executeProgram: true#}" "$f"
         grep -q 'kstart explorer' "$f" || log "local fix: SevenStart SidePanelModels.qml not patched (layout changed)"
+    fi
+    # The old flyout stays in main.qml as a component that is never created.
+    # The new one's files are copied on every run, so a Win7Nux update brings
+    # them even when AeroThemePlasma is not rebuilt.
+    d=$STG/$1/usr/share/plasma/plasmoids/io.gitgud.wackyideas.volume
+    f=$d/contents/ui/main.qml
+    if [ -f "$f" ] && [ -d "$W7N_PREFIX/config/volume" ]; then
+        if ! grep -q 'Win7NuxFlyout' "$f" && grep -q '^    fullRepresentation: Item {$' "$f"; then
+            sed -i 's/^    fullRepresentation: Item {$/    fullRepresentation: Win7NuxFlyout {}\n    property Component atpFullRepresentation: Item {/' "$f"
+        fi
+        if grep -q 'Win7NuxFlyout' "$f"; then
+            install -m 644 "$W7N_PREFIX"/config/volume/*.qml "$d/contents/ui/"
+        else
+            log "local fix: volume main.qml not patched (layout changed)"
+        fi
+    fi
+    f=$d/contents/ui/MixerWindow.qml
+    if [ -f "$f" ] && ! grep -q 'Win7Nux' "$f"; then
+        sed -i 's|^\( *\)visible: count != 0$|\1visible: false // Win7Nux: no microphone, as in Windows 7|' "$f"
+        grep -q 'Win7Nux' "$f" || log "local fix: volume MixerWindow.qml not patched (layout changed)"
     fi
     return 0
 }

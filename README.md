@@ -60,6 +60,11 @@ Gerekenler: CachyOS ya da başka bir Arch tabanlı sistem, KDE Plasma 6.6 veya �
   bölmede Sık Kullanılanlar, Kitaplıklar, Bilgisayar ve Ağ vardır. Win+E ve Başlat menüsündeki
   Bilgisayar onu açar, klasörler de onda açılır. Denetim Masası da içindedir. Kaynaktan derlenir; her
   ayrıntının kaynağı [burada](https://github.com/BuggingDev/linux-explorer/blob/win7/docs/windows7.md).
+- **Ses:** Görev çubuğundaki ses simgesine tıklayınca Windows 11'deki gibi her uygulama kendi
+  kaydırıcısıyla listelenir. Görünüm Windows 7'nin kaydırıcısı, ses düzeyi göstergesi ve sessiz
+  düğmeleridir. Bölüm adları Windows 7'nin Ses Düzeyi Karıştırıcısı'ndaki gibidir: Device,
+  Applications, System Sounds. Mikrofon düğmesi yoktur. Alttaki "Mixer" Windows 7 Ses Düzeyi
+  Karıştırıcısı'nı açar.
 - **Küçük ayrıntılar:** cmd görünümlü *Komut İstemi* (`C:\Windows\system32\cmd.exe`), masaüstünde
   Geri Dönüşüm Kutusu, Windows tuşu Başlat menüsünü açar, Başlat menüsünde Oyunlar, Win+Tab = Flip 3D,
   Alt+Tab = Aero küçük resimler, Windows 7 animasyon hızı. Hesabının resmi yoksa Windows 7'deki gibi
@@ -156,6 +161,10 @@ Requirements: CachyOS or another Arch-based system, KDE Plasma 6.6 or newer, x86
   Favorites, Libraries, Computer and Network. Win+E and Computer in the Start menu open it, and folders
   open in it. The Control Panel is part of it. Built from source; every detail has a
   [source](https://github.com/BuggingDev/linux-explorer/blob/win7/docs/windows7.md).
+- **Volume:** clicking the volume icon on the taskbar lists every application with its own slider, as
+  Windows 11 does, drawn with Windows 7's slider, level meter and mute buttons. The sections are named
+  as in Windows 7's Volume Mixer: Device, Applications, System Sounds. There are no microphone
+  controls. "Mixer" at the bottom opens the Windows 7 Volume Mixer.
 - **Details:** a cmd-style *Command Prompt* (`C:\Windows\system32\cmd.exe`), the Recycle Bin on the
   desktop, the Windows key opens the Start menu, Games in the Start menu, Win+Tab = Flip 3D,
   Alt+Tab = Aero thumbnails, Windows 7 animation speed. If your account has no picture it gets one, as
@@ -230,6 +239,12 @@ itself an application launcher (so Plasma's Windows key shortcut opens it) and s
 column, as Windows 7 Ultimate does. Its "Task Manager" entries (Start button, taskbar, Ctrl+Alt+Del)
 start TuxManager7 instead of ksysguard, which Plasma 6 no longer has. Its "Computer" entry opens
 Explorer on the Computer page instead of the file manager at `/`.
+
+The volume flyout is Win7Nux's own (`config/volume`), put into AeroThemePlasma's Sound Mixer applet in
+place of its flyout. It uses the applet's Windows 7 artwork and plasma-pa, and keeps the applet's
+"Mixer" link. The Volume Mixer window loses its microphone column, as Windows 7's has none. If a new
+AeroThemePlasma changes the applet so that the patch no longer fits, its own flyout stays and the
+build log says so.
 
 TuxManager7 is built the same way, with qmake, into `/usr/local/bin/taskmgr`, with its menu entry and
 the Ctrl+Shift+Esc shortcut. It only links Qt, so it keeps working across KDE updates; if it cannot be

@@ -1,5 +1,8 @@
 /*
-    Win7Nux Clock gadget: an analog clock drawn in QML (no images).
+    Win7Nux Clock gadget: an analog clock drawn in QML (no images), measured
+    against Windows 7's default clock at 100 %: 130 px gadget, a 125 px chrome
+    rim, a pale grey-green dial, 12 short black hour bars, grey minute dots,
+    thin black hands with tails past the centre, optional red second hand.
     SPDX-License-Identifier: MIT
 */
 import QtQuick
@@ -27,13 +30,13 @@ PlasmoidItem {
         hasOptions: true
 
         readonly property var faces: [
-            // rim, dial top, dial bottom, ticks, hands, second hand
-            ["#e8f4ff", "#ffffff", "#d6e4f0", "#2a3440", "#1c2228", "#c8102e"],
-            ["#5a6470", "#2c3440", "#0e1218", "#e8eef4", "#f4f8fc", "#ff5040"],
-            ["#c8a060", "#fffaf0", "#efe2c8", "#3c2810", "#2a1a08", "#a01010"]
+            // rim light, rim dark, dial top, dial bottom, marks, dots, hands, second hand
+            ["#f4f6f6", "#6a6e6e", "#e4ecea", "#b4bcba", "#262828", "#8c9494", "#181a1a", "#d01818"],
+            ["#9aa4ae", "#20262c", "#3a4450", "#10161c", "#e8eef4", "#7a8a9a", "#f4f8fc", "#ff5040"],
+            ["#f0d8a0", "#7a5420", "#fffaf0", "#e8d8b8", "#3c2810", "#a08860", "#2a1a08", "#a01010"]
         ]
         readonly property var f: faces[Math.max(0, Math.min(2, Plasmoid.configuration.face))]
-        readonly property real d: 118 * u
+        readonly property real c: 65 * u      // centre
         readonly property int h: clock.dateTime.getHours()
         readonly property int m: clock.dateTime.getMinutes()
         readonly property int s: clock.dateTime.getSeconds()
@@ -41,34 +44,47 @@ PlasmoidItem {
         Item {
             anchors.fill: parent
 
-            // drop shadow and rim
+            // soft shadow under the bezel
             Rectangle {
-                anchors.centerIn: parent
-                anchors.verticalCenterOffset: 2 * frame.u
-                width: frame.d + 6 * frame.u; height: width; radius: width / 2
-                color: "#50000000"
+                x: frame.c - width / 2; y: frame.c - width / 2 + 2 * frame.u
+                width: 127 * frame.u; height: width; radius: width / 2
+                color: "#38000000"
             }
+            // chrome bezel: dark outline, bright top-left, dark lower-right
             Rectangle {
-                id: rim
-                anchors.centerIn: parent
-                width: frame.d + 4 * frame.u; height: width; radius: width / 2
-                gradient: Gradient {
-                    GradientStop { position: 0; color: Qt.lighter(frame.f[0], 1.15) }
-                    GradientStop { position: 1; color: Qt.darker(frame.f[0], 1.6) }
+                x: frame.c - width / 2; y: frame.c - width / 2
+                width: 125 * frame.u; height: width; radius: width / 2
+                color: frame.f[1]
+                Rectangle {
+                    anchors.fill: parent; anchors.margins: frame.u
+                    radius: width / 2
+                    gradient: Gradient {
+                        GradientStop { position: 0; color: frame.f[0] }
+                        GradientStop { position: 0.45; color: Qt.darker(frame.f[0], 1.25) }
+                        GradientStop { position: 0.8; color: Qt.darker(frame.f[0], 1.9) }
+                        GradientStop { position: 1; color: Qt.darker(frame.f[0], 1.15) }
+                    }
+                }
+                // inner bright lip
+                Rectangle {
+                    anchors.fill: parent; anchors.margins: 5 * frame.u
+                    radius: width / 2
+                    gradient: Gradient {
+                        GradientStop { position: 0; color: Qt.darker(frame.f[0], 1.7) }
+                        GradientStop { position: 1; color: frame.f[0] }
+                    }
                 }
             }
             Rectangle {
                 id: dial
-                anchors.centerIn: parent
-                width: frame.d - 4 * frame.u; height: width; radius: width / 2
+                x: frame.c - width / 2; y: frame.c - width / 2
+                width: 111 * frame.u; height: width; radius: width / 2
                 gradient: Gradient {
-                    GradientStop { position: 0; color: frame.f[1] }
-                    GradientStop { position: 1; color: frame.f[2] }
+                    GradientStop { position: 0; color: frame.f[2] }
+                    GradientStop { position: 1; color: frame.f[3] }
                 }
-                border.color: Qt.darker(frame.f[0], 1.3)
-                border.width: frame.u
 
-                // hour and minute marks
+                // 12 hour bars (r 43-50) and 48 minute dots (r 51)
                 Repeater {
                     model: 60
                     Item {
@@ -76,20 +92,22 @@ PlasmoidItem {
                         anchors.fill: parent
                         rotation: index * 6
                         Rectangle {
+                            readonly property bool hour: index % 5 === 0
                             x: (parent.width - width) / 2
-                            y: 4 * frame.u
-                            width: (index % 5 === 0 ? 3 : 1) * frame.u
-                            height: (index % 5 === 0 ? 9 : 4) * frame.u
-                            color: frame.f[3]
+                            y: (hour ? 5.5 : 4) * frame.u
+                            width: (hour ? 2.6 : 1.6) * frame.u
+                            height: (hour ? 7.5 : 1.6) * frame.u
+                            radius: hour ? 0 : width / 2
+                            color: hour ? frame.f[4] : frame.f[5]
                             antialiasing: true
                         }
                     }
                 }
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    y: parent.height * 0.62
+                    y: parent.height * 0.64
                     text: Plasmoid.configuration.clockName
-                    color: frame.f[3]
+                    color: frame.f[4]
                     font.pixelSize: 9 * frame.u
                 }
             }
@@ -97,42 +115,49 @@ PlasmoidItem {
             component Hand: Item {
                 property real angle
                 property real length
+                property real tail
                 property real thickness
                 property color color
                 anchors.fill: dial
                 rotation: angle
                 antialiasing: true
+                Rectangle { // faint shadow, offset down-right
+                    x: (parent.width - width) / 2 + frame.u
+                    y: parent.height / 2 - parent.length + 1.5 * frame.u
+                    width: parent.thickness
+                    height: parent.length + parent.tail
+                    color: "#30000000"
+                    antialiasing: true
+                }
                 Rectangle {
                     x: (parent.width - width) / 2
                     y: parent.height / 2 - parent.length
                     width: parent.thickness
-                    height: parent.length + 8 * frame.u
-                    radius: width / 2
+                    height: parent.length + parent.tail
                     color: parent.color
                     antialiasing: true
                 }
             }
-            Hand { angle: (frame.h % 12) * 30 + frame.m / 2; length: 30 * frame.u; thickness: 5 * frame.u; color: frame.f[4] }
-            Hand { angle: frame.m * 6; length: 44 * frame.u; thickness: 3.5 * frame.u; color: frame.f[4] }
+            Hand { angle: (frame.h % 12) * 30 + frame.m / 2; length: 37 * frame.u; tail: 12 * frame.u; thickness: 2.4 * frame.u; color: frame.f[6] }
+            Hand { angle: frame.m * 6; length: 55 * frame.u; tail: 15 * frame.u; thickness: 1.6 * frame.u; color: frame.f[6] }
             Hand {
                 visible: Plasmoid.configuration.showSecondHand
-                angle: frame.s * 6; length: 48 * frame.u; thickness: 1.5 * frame.u; color: frame.f[5]
+                angle: frame.s * 6; length: 52 * frame.u; tail: 14 * frame.u; thickness: 1.2 * frame.u; color: frame.f[7]
             }
             Rectangle {
-                anchors.centerIn: dial
-                width: 8 * frame.u; height: width; radius: width / 2
-                color: frame.f[5]
-                border.color: Qt.darker(frame.f[5], 1.5)
+                x: frame.c - width / 2; y: frame.c - width / 2
+                width: 4 * frame.u; height: width; radius: width / 2
+                color: frame.f[6]
             }
-            // glass shine
+            // glass: a faint sheen over the top half of the dial
             Rectangle {
-                x: dial.x + dial.width * 0.12
-                y: dial.y + dial.height * 0.04
-                width: dial.width * 0.76
-                height: dial.height * 0.46
+                x: dial.x + dial.width * 0.1
+                y: dial.y + dial.height * 0.02
+                width: dial.width * 0.8
+                height: dial.height * 0.5
                 radius: height / 2
                 gradient: Gradient {
-                    GradientStop { position: 0; color: "#90ffffff" }
+                    GradientStop { position: 0; color: "#60ffffff" }
                     GradientStop { position: 1; color: "#00ffffff" }
                 }
             }

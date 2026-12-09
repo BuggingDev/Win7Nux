@@ -6,13 +6,15 @@
     - on hover, a small vertical strip at the right edge: close, larger/smaller
       size (where the gadget has one), options (where it has some), drag grip
     - drag the body or the grip to move the gadget anywhere on the desktop
-    - right click: Add gadgets..., Move, Size, Opacity, Options, Close gadget
+    - right click: Add gadgets..., Move, Always on top, Size, Opacity, Options,
+      Close gadget (Windows 7's order)
     - opacity (20-100 %) applies while the pointer is not over the gadget
 
     SPDX-License-Identifier: MIT
 */
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Shapes
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.extras as PlasmaExtras
@@ -29,12 +31,12 @@ Item {
     property bool hasOptions: false
     readonly property bool large: sizeToggle && Plasmoid.configuration.large
     readonly property bool hovered: hover.hovered || moving || dragArea.drag
-    readonly property real stripWidth: 15 * u
+    readonly property real stripWidth: 19 * u
     property bool moving: false
     default property alias content: body.data
 
     implicitWidth: bodyWidth + stripWidth + 3 * u
-    implicitHeight: Math.max(bodyHeight, 66 * u)
+    implicitHeight: Math.max(bodyHeight, 84 * u)
     Layout.minimumWidth: implicitWidth
     Layout.maximumWidth: implicitWidth
     Layout.preferredWidth: implicitWidth
@@ -128,18 +130,20 @@ Item {
     }
 
     // ---------------------------------------------------------------- strip
+    // Windows 7's gadget toolbar: a dark slate column 19 px wide, 3 px to the
+    // right of the gadget, top aligned; 20 px cells with hairline separators,
+    // white glyphs (close, size, wrench) and a dotted drag grip.
     component StripButton: Item {
         id: sb
         signal clicked()
         property alias tip: tipArea.mainText
         width: frame.stripWidth
-        height: frame.stripWidth
+        height: 20 * frame.u
         Rectangle {
             anchors.fill: parent
-            anchors.margins: 1 * frame.u
+            anchors.margins: 2 * frame.u
             radius: 2 * frame.u
-            color: sbArea.pressed ? "#40ffffff" : sbArea.containsMouse ? "#30ffffff" : "transparent"
-            border.color: sbArea.containsMouse ? "#60ffffff" : "transparent"
+            color: sbArea.pressed ? "#30ffffff" : sbArea.containsMouse ? "#22ffffff" : "transparent"
         }
         MouseArea {
             id: sbArea
@@ -149,77 +153,119 @@ Item {
         }
         PlasmaCore.ToolTipArea { id: tipArea; anchors.fill: parent }
     }
+    component StripLine: Rectangle {
+        x: 3 * frame.u
+        width: frame.stripWidth - 6 * frame.u
+        height: Math.max(1, frame.u)
+        color: "#4a5868"
+    }
 
     Rectangle {
         id: strip
         x: frame.bodyWidth + 3 * frame.u
         width: frame.stripWidth
-        height: column.implicitHeight + 4 * frame.u
+        height: column.implicitHeight + 2 * frame.u
         radius: 3 * frame.u
         opacity: frame.hovered ? 1 : 0
         visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: Kirigami.Units.longDuration } }
         gradient: Gradient {
-            GradientStop { position: 0; color: "#c0505860" }
-            GradientStop { position: 1; color: "#c0282c30" }
+            GradientStop { position: 0; color: "#e6283442" }
+            GradientStop { position: 1; color: "#e61c2632" }
         }
-        border.color: "#80ffffff"
+        border.color: "#a0485462"
+        border.width: Math.max(1, frame.u)
 
         Column {
             id: column
-            y: 2 * frame.u
+            y: frame.u
             StripButton {
                 tip: i18n("Close")
                 onClicked: frame.closeGadget()
-                Text {
+                Shape { // bold white X
                     anchors.centerIn: parent
-                    text: "×"
-                    color: "white"
-                    font.pixelSize: 13 * frame.u
-                    font.bold: true
+                    width: 9 * frame.u; height: width
+                    preferredRendererType: Shape.CurveRenderer
+                    ShapePath {
+                        strokeColor: "white"; strokeWidth: 2.6 * frame.u; fillColor: "transparent"
+                        capStyle: ShapePath.FlatCap
+                        startX: 0; startY: 0
+                        PathLine { x: 9 * frame.u; y: 9 * frame.u }
+                        PathMove { x: 9 * frame.u; y: 0 }
+                        PathLine { x: 0; y: 9 * frame.u }
+                    }
                 }
             }
+            StripLine { visible: frame.sizeToggle }
             StripButton {
                 visible: frame.sizeToggle
                 tip: frame.large ? i18n("Smaller size") : i18n("Larger size")
                 onClicked: frame.setLarge(!frame.large)
-                Rectangle { // two nested squares: the size glyph
+                Item { // a box with a diagonal arrow, pointing out (larger) or in (smaller)
                     anchors.centerIn: parent
-                    width: (frame.large ? 6 : 9) * frame.u
-                    height: width
-                    color: "transparent"
-                    border.color: "white"
-                    border.width: Math.max(1, frame.u)
+                    width: 10 * frame.u; height: width
                     Rectangle {
-                        anchors.right: parent.right; anchors.top: parent.top
-                        width: (frame.large ? 9 : 4) * frame.u; height: width
-                        anchors.rightMargin: frame.large ? -3 * frame.u : 0
-                        anchors.topMargin: frame.large ? -3 * frame.u : 0
-                        color: "transparent"; border.color: "white"; border.width: Math.max(1, frame.u)
+                        anchors.fill: parent
+                        color: "transparent"; border.color: "white"; border.width: 1.5 * frame.u
+                    }
+                    Shape {
+                        anchors.fill: parent
+                        rotation: frame.large ? 180 : 0
+                        preferredRendererType: Shape.CurveRenderer
+                        ShapePath {
+                            strokeColor: "white"; strokeWidth: 1.6 * frame.u; fillColor: "transparent"
+                            startX: 2.5 * frame.u; startY: 7.5 * frame.u
+                            PathLine { x: 7.5 * frame.u; y: 2.5 * frame.u }
+                        }
+                        ShapePath {
+                            strokeColor: "transparent"; fillColor: "white"
+                            startX: 8.5 * frame.u; startY: 1.5 * frame.u
+                            PathLine { x: 8.5 * frame.u; y: 6 * frame.u }
+                            PathLine { x: 4 * frame.u; y: 1.5 * frame.u }
+                        }
                     }
                 }
             }
+            StripLine { visible: frame.hasOptions }
             StripButton {
                 visible: frame.hasOptions
                 tip: i18n("Options")
                 onClicked: frame.showOptions()
-                Text {
+                Shape { // wrench: open jaw at the top right, handle to the bottom left
                     anchors.centerIn: parent
-                    text: "⚙"
-                    color: "white"
-                    font.pixelSize: 11 * frame.u
+                    width: 12 * frame.u; height: width
+                    preferredRendererType: Shape.CurveRenderer
+                    ShapePath {
+                        strokeColor: "white"; strokeWidth: 3 * frame.u; fillColor: "transparent"
+                        capStyle: ShapePath.RoundCap
+                        startX: 1.8 * frame.u; startY: 10.2 * frame.u
+                        PathLine { x: 6.4 * frame.u; y: 5.6 * frame.u }
+                    }
+                    ShapePath {
+                        strokeColor: "transparent"; fillColor: "white"
+                        fillRule: ShapePath.OddEvenFill
+                        PathAngleArc { centerX: 8 * frame.u; centerY: 4 * frame.u; radiusX: 3.8 * frame.u; radiusY: 3.8 * frame.u; startAngle: 0; sweepAngle: 360 }
+                    }
+                    ShapePath { // the jaw's notch
+                        strokeColor: "transparent"; fillColor: "#232e3b"
+                        startX: 8.2 * frame.u; startY: 3.8 * frame.u
+                        PathLine { x: 10.6 * frame.u; y: -0.6 * frame.u }
+                        PathLine { x: 12.6 * frame.u; y: 1.4 * frame.u }
+                        PathLine { x: 8.2 * frame.u; y: 3.8 * frame.u }
+                    }
                 }
             }
-            Item { // drag grip
+            StripLine {}
+            Item { // drag grip: 3 x 4 dots
                 width: frame.stripWidth
                 height: 18 * frame.u
                 Grid {
                     anchors.centerIn: parent
-                    columns: 2
-                    spacing: 2 * frame.u
+                    columns: 3
+                    spacing: 1.5 * frame.u
                     Repeater {
-                        model: 8
-                        Rectangle { width: 2 * frame.u; height: width; color: "#d0ffffff" }
+                        model: 12
+                        Rectangle { width: 2 * frame.u; height: width; color: "#9aa6b4" }
                     }
                 }
                 MouseArea {
@@ -242,6 +288,8 @@ Item {
     }
 
     // ----------------------------------------------------------------- menu
+    // Windows 7's gadget menu: Add gadgets... | Move | Always on top, Size >,
+    // Opacity > | Options, Close gadget
     component OpacityItem: PlasmaExtras.MenuItem {
         property int value
         text: i18nc("opacity percentage", "%1%", value)
@@ -255,10 +303,19 @@ Item {
             text: i18n("Add gadgets…")
             onClicked: frame.addGadgets()
         }
+        PlasmaExtras.MenuItem { separator: true }
         PlasmaExtras.MenuItem {
             text: i18n("Move")
             enabled: !Plasmoid.immutable
             onClicked: frame.moving = true
+        }
+        PlasmaExtras.MenuItem { separator: true }
+        PlasmaExtras.MenuItem {
+            // Plasma keeps desktop widgets under windows; there is no per-widget
+            // "on top" layer, so this stays as in Windows 7 but cannot be ticked
+            text: i18n("Always on top")
+            checkable: true
+            enabled: false
         }
         PlasmaExtras.MenuItem {
             id: sizeItem
@@ -288,13 +345,12 @@ Item {
                 OpacityItem { value: 100 }
             }
         }
-        PlasmaExtras.MenuItem { separator: true; visible: frame.hasOptions }
+        PlasmaExtras.MenuItem { separator: true }
         PlasmaExtras.MenuItem {
             text: i18n("Options")
             visible: frame.hasOptions
             onClicked: frame.showOptions()
         }
-        PlasmaExtras.MenuItem { separator: true }
         PlasmaExtras.MenuItem {
             text: i18n("Close gadget")
             onClicked: frame.closeGadget()

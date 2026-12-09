@@ -65,6 +65,9 @@ Gerekenler: CachyOS ya da başka bir Arch tabanlı sistem, KDE Plasma 6.6 veya �
   bölmede Sık Kullanılanlar, Kitaplıklar, Bilgisayar ve Ağ vardır. Win+E ve Başlat menüsündeki
   Bilgisayar onu açar, klasörler de onda açılır. Denetim Masası da içindedir. Kaynaktan derlenir; her
   ayrıntının kaynağı [burada](https://github.com/BuggingDev/linux-explorer/blob/win7/docs/windows7.md).
+- **Görev çubuğu menüsü:** Görev çubuğu düğmesine sağ tıklayınca Windows 7 atlama listesi açılır, Windows 11
+  kadar sade: Görevler (uygulamanın kendi eylemleri), uygulamanın adı, Görev çubuğuna sabitle/kaldır,
+  Görevi sonlandır (uygulamayı yardımcı süreçleriyle kapatır) ve Pencereyi kapat.
 - **Ses:** Görev çubuğundaki ses simgesine tıklayınca Windows 11'deki gibi her uygulama kendi
   kaydırıcısıyla listelenir. Görünüm Windows 7'nin kaydırıcısı, ses düzeyi göstergesi ve sessiz
   düğmeleridir. Bölüm adları Windows 7'nin Ses Düzeyi Karıştırıcısı'ndaki gibidir: Device,
@@ -192,6 +195,9 @@ Requirements: CachyOS or another Arch-based system, KDE Plasma 6.6 or newer, x86
   Favorites, Libraries, Computer and Network. Win+E and Computer in the Start menu open it, and folders
   open in it. The Control Panel is part of it. Built from source; every detail has a
   [source](https://github.com/BuggingDev/linux-explorer/blob/win7/docs/windows7.md).
+- **Taskbar menu:** right-clicking a taskbar button opens the Windows 7 jump list, as plain as Windows
+  11's: Tasks (the app's own actions), the app's name, Pin to/Unpin from taskbar, End task (ends the
+  app with its helper processes) and Close window.
 - **Volume:** clicking the volume icon on the taskbar lists every application with its own slider, as
   Windows 11 does, drawn with Windows 7's slider, level meter and mute buttons. The sections are named
   as in Windows 7's Volume Mixer: Device, Applications, System Sounds. There are no microphone

@@ -1,0 +1,64 @@
+#!/bin/bash
+# win7nux-endtask PID...
+# "End task" of the taskbar menu (SevenTasks, config/seventasks/10-jump-list.patch),
+# like Windows 11: SIGTERM, then SIGKILL after about 3 s for whatever is still alive.
+# Plasma 6 starts apps in their own systemd user unit (app-*.scope / app-*.service),
+# so the whole unit is ended and helper processes go too. Without such a unit the
+# PID and its child processes are ended. Only the caller's own processes, never
+# the caller itself or its parents (plasmashell).
+set -u
+own_cg=$(sed -n 's/^0:://p' /proc/$$/cgroup 2>/dev/null)
+ancestors=" "
+p=$$
+while [ "${p:-0}" -gt 1 ]; do
+    ancestors+="$p "
+    p=$(sed 's/^.*) //' "/proc/$p/stat" 2>/dev/null | awk '{print $2}')
+done
+
+# start time of a live (not zombie) process, so a reused PID is never hit
+starttime() { sed 's/^.*) //' "/proc/$1/stat" 2>/dev/null | awk '$1 != "Z" {print $20}'; }
+children() { # pid -> all descendants
+    local c
+    for c in $(cat /proc/"$1"/task/*/children 2>/dev/null); do echo "$c"; children "$c"; done
+}
+
+units="" procs=""
+for pid in "$@"; do
+    case "$pid" in ''|*[!0-9]*) continue ;; esac
+    [ "$pid" -gt 1 ] && [ -O "/proc/$pid" ] || continue
+    case "$ancestors" in *" $pid "*) continue ;; esac
+    cg=$(sed -n 's/^0:://p' "/proc/$pid/cgroup" 2>/dev/null)
+    unit=${cg##*/}
+    if [[ "$unit" =~ ^app-.+\.(scope|service)$ ]] && [ "$cg" != "$own_cg" ] \
+        && systemctl --user show -p ActiveState --value "$unit" 2>/dev/null | grep -qx active; then
+        case " $units " in *" $unit "*) ;; *) units+=" $unit" ;; esac
+    else
+        for q in "$pid" $(children "$pid"); do
+            case "$ancestors" in *" $q "*) continue ;; esac
+            st=$(starttime "$q")
+            [ -n "$st" ] && procs+=" $q:$st"
+        done
+    fi
+done
+[ -n "$units$procs" ] || exit 1
+
+for u in $units; do systemctl --user kill -s TERM "$u" 2>/dev/null; done
+for e in $procs; do kill -TERM "${e%%:*}" 2>/dev/null; done
+
+alive() {
+    local u e
+    for u in $units; do
+        systemctl --user show -p ActiveState --value "$u" 2>/dev/null | grep -qx 'active\|deactivating' && return 0
+    done
+    for e in $procs; do
+        [ "$(starttime "${e%%:*}")" = "${e#*:}" ] && return 0
+    done
+    return 1
+}
+for _ in $(seq 1 30); do alive || exit 0; sleep 0.1; done
+
+for u in $units; do systemctl --user kill -s KILL "$u" 2>/dev/null; done
+for e in $procs; do
+    [ "$(starttime "${e%%:*}")" = "${e#*:}" ] && kill -KILL "${e%%:*}" 2>/dev/null
+done
+exit 0

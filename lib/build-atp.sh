@@ -174,17 +174,19 @@ build_commit() { # name commit "extra cmake options" clean(0|1)
 #  - the volume flyout lists every application with its own slider, as
 #    Windows 11's does, in Windows 7's style and without microphone controls
 #    (config/volume); the Volume Mixer window shows no microphone either
-# Applies config/sevenstart/*.patch (paths below the plasmoid, -p1) to
-# SevenStart. Every run patches the files as they were before the first patch
-# ($STG/<name>.w7n-orig keeps them in files/ and lists the ones that did not
+# Applies config/<dir>/*.patch (paths below the plasmoid, -p1) to a plasmoid:
+# config/sevenstart to SevenStart, config/seventasks to SevenTasks. Every run
+# patches the files as they were before the first patch (the orig dir, e.g.
+# $STG/<name>.w7n-orig, keeps them in files/ and lists the ones that did not
 # exist in absent; it is dropped when the component is rebuilt), so a changed
 # or removed patch replaces the old one; only changed files are written.
-sevenstart_patches() { # plasmoid-dir orig-dir
-    local d=$1 o=$2 w p f
-    [ -d "$o" ] || compgen -G "$W7N_PREFIX/config/sevenstart/*.patch" >/dev/null || return 0
+plasmoid_patches() { # plasmoid-dir orig-dir patch-dir label
+    local d=$1 o=$2 pd=$W7N_PREFIX/config/$3 label=$4 w p f
+    [ -d "$d" ] || return 0
+    [ -d "$o" ] || compgen -G "$pd/*.patch" >/dev/null || return 0
     mkdir -p "$o/files"
     touch "$o/absent"
-    for p in "$W7N_PREFIX"/config/sevenstart/*.patch; do
+    for p in "$pd"/*.patch; do
         [ -f "$p" ] || continue
         for f in $(sed -n 's|^+++ b/||p' "$p" | cut -f1); do
             if [ -f "$o/files/$f" ] || grep -qxF "$f" "$o/absent"; then
@@ -198,12 +200,12 @@ sevenstart_patches() { # plasmoid-dir orig-dir
     done
     w=$(mktemp -d)
     cp -a "$o/files/." "$w/"
-    for p in "$W7N_PREFIX"/config/sevenstart/*.patch; do
+    for p in "$pd"/*.patch; do
         [ -f "$p" ] || continue
         if patch -d "$w" -p1 -s -f --dry-run <"$p" >/dev/null 2>&1; then
             patch -d "$w" -p1 -s -f --no-backup-if-mismatch <"$p" >/dev/null
         else
-            log "local fix: SevenStart ${p##*/} not applied (layout changed)"
+            log "local fix: $label ${p##*/} not applied (layout changed)"
         fi
     done
     (cd "$w" && find . -type f -printf '%P\n') | while IFS= read -r f; do
@@ -243,7 +245,9 @@ local_fixes() { # name
         grep -q 'kstart explorer' "$f" || log "local fix: SevenStart SidePanelModels.qml not patched (layout changed)"
     fi
     # After the edits above, so they are part of the files the patches start from
-    sevenstart_patches "$d" "$STG/$1.w7n-orig"
+    plasmoid_patches "$d" "$STG/$1.w7n-orig" sevenstart SevenStart
+    plasmoid_patches "$STG/$1/usr/share/plasma/plasmoids/io.gitgud.wackyideas.seventasks" \
+        "$STG/$1.w7n-orig-seventasks" seventasks SevenTasks
     # The old flyout stays in main.qml as a component that is never created.
     # The new one's files are copied on every run, so a Win7Nux update brings
     # them even when AeroThemePlasma is not rebuilt.
@@ -438,7 +442,7 @@ for entry in "${ATP_COMPONENTS[@]}"; do
             rm -rf "${STG:?}/$name.old"
             [ -d "$STG/$name" ] && mv "$STG/$name" "$STG/$name.old"
             mv "$STG/$name.new" "$STG/$name"
-            rm -rf "${STG:?}/$name.old" "${STG:?}/$name.w7n-orig"
+            rm -rf "${STG:?}/$name.old" "${STG:?}/$name.w7n-orig" "${STG:?}/$name.w7n-orig-seventasks"
             echo "$tip" >"$ST/$name.commit"
             echo "$FP" >"$ST/$name.fp"
             echo "$(t ok tamam) ($((SECONDS - start)) s)"

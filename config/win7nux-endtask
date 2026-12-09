@@ -1,12 +1,16 @@
 #!/bin/bash
-# win7nux-endtask PID...
+# win7nux-endtask [--kill] PID...
 # "End task" of the taskbar menu (SevenTasks, config/seventasks/10-jump-list.patch),
 # like Windows 11: SIGTERM, then SIGKILL after about 3 s for whatever is still alive.
+# --kill: SIGKILL at once, no wait (middle click on a taskbar button,
+# config/seventasks/20-middle-click-kill.patch).
 # Plasma 6 starts apps in their own systemd user unit (app-*.scope / app-*.service),
 # so the whole unit is ended and helper processes go too. Without such a unit the
 # PID and its child processes are ended. Only the caller's own processes, never
 # the caller itself or its parents (plasmashell).
 set -u
+sig=TERM
+if [ "${1:-}" = --kill ]; then sig=KILL; shift; fi
 own_cg=$(sed -n 's/^0:://p' /proc/$$/cgroup 2>/dev/null)
 ancestors=" "
 p=$$
@@ -42,8 +46,11 @@ for pid in "$@"; do
 done
 [ -n "$units$procs" ] || exit 1
 
-for u in $units; do systemctl --user kill -s TERM "$u" 2>/dev/null; done
-for e in $procs; do kill -TERM "${e%%:*}" 2>/dev/null; done
+for u in $units; do systemctl --user kill -s "$sig" "$u" 2>/dev/null; done
+for e in $procs; do
+    [ "$(starttime "${e%%:*}")" = "${e#*:}" ] && kill -"$sig" "${e%%:*}" 2>/dev/null
+done
+[ "$sig" = KILL ] && exit 0
 
 alive() {
     local u e

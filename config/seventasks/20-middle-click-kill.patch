@@ -1,0 +1,52 @@
+diff -ruN a/contents/ui/Task.qml b/contents/ui/Task.qml
+--- a/contents/ui/Task.qml
++++ b/contents/ui/Task.qml
+@@ -13,6 +13,7 @@
+ import org.kde.plasma.components 3.0 as PlasmaComponents3
+ import org.kde.kirigami 2.20 as Kirigami
+ import aeroshell.taskmanager as TaskManagerApplet
++import org.kde.taskmanager as TaskManager
+ import org.kde.plasma.plasmoid 2.0
+ import Qt5Compat.GraphicalEffects
+ 
+@@ -325,6 +326,24 @@
+                              event.accepted = false;
+                          }
+ 
++    // Win7Nux: PIDs of a running task (all windows of a group), empty for
++    // launcher-only and starting buttons
++    function runningPids() {
++        var pids = [];
++        if (model.IsLauncher || model.IsStartup) return pids;
++        var add = function(pid) {
++            if (pid > 0 && pids.indexOf(pid) === -1) pids.push(pid);
++        };
++        add(model.AppPid);
++        if (model.IsGroupParent) {
++            var mi = modelIndex();
++            for (var r = 0; r < tasksModel.rowCount(mi); r++) {
++                add(tasksModel.data(tasksModel.index(r, 0, mi), TaskManager.AbstractTasksModel.AppPid));
++            }
++        }
++        return pids;
++    }
++
+     function modelIndex() {
+         return tasksModel.makeModelIndex(index);
+     }
+@@ -633,7 +652,14 @@
+         acceptedButtons: Qt.MiddleButton | Qt.BackButton | Qt.ForwardButton
+         onTapped: (eventPoint, button) => {
+                       if (button === Qt.MiddleButton) {
+-                          if (Plasmoid.configuration.middleClickAction === TaskManagerApplet.Backend.NewInstance) {
++                          // Win7Nux: middle click on a running app force-kills it (SIGKILL,
++                          // whole app unit, every app of a group); launcher-only buttons
++                          // keep the configured action
++                          const killPids = task.runningPids();
++                          if (killPids.length > 0) {
++                              tasksRoot.taskClosedWithMouseMiddleButton = model.WinIdList.slice();
++                              menu_executable.exec("win7nux-endtask --kill " + killPids.join(" "));
++                          } else if (Plasmoid.configuration.middleClickAction === TaskManagerApplet.Backend.NewInstance) {
+                               tasksModel.requestNewInstance(modelIndex());
+                               containerRect.loadingNewInstance = true;
+                           } else if (Plasmoid.configuration.middleClickAction === TaskManagerApplet.Backend.Close) {

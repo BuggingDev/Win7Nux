@@ -68,6 +68,10 @@ Gerekenler: CachyOS ya da başka bir Arch tabanlı sistem, KDE Plasma 6.6 veya �
 - **Görev çubuğu menüsü:** Görev çubuğu düğmesine sağ tıklayınca Windows 7 atlama listesi açılır, Windows 11
   kadar sade: Görevler (uygulamanın kendi eylemleri), uygulamanın adı, Görev çubuğuna sabitle/kaldır,
   Görevi sonlandır (uygulamayı yardımcı süreçleriyle kapatır) ve Pencereyi kapat.
+- **Orta tık = zorla kapat:** Çalışan bir uygulamanın görev çubuğu düğmesine orta tıklayınca uygulama
+  beklemeden, yardımcı süreçleriyle birlikte zorla kapatılır (gruplanmış düğmede gruptaki tüm
+  uygulamalar). Kaydedilmemiş veri sorulmadan gider. Çalışmayan sabitlenmiş düğmede orta tık eskisi
+  gibi çalışır.
 - **Ses:** Görev çubuğundaki ses simgesine tıklayınca Windows 11'deki gibi her uygulama kendi
   kaydırıcısıyla listelenir. Görünüm Windows 7'nin kaydırıcısı, ses düzeyi göstergesi ve sessiz
   düğmeleridir. Bölüm adları Windows 7'nin Ses Düzeyi Karıştırıcısı'ndaki gibidir: Device,
@@ -198,6 +202,9 @@ Requirements: CachyOS or another Arch-based system, KDE Plasma 6.6 or newer, x86
 - **Taskbar menu:** right-clicking a taskbar button opens the Windows 7 jump list, as plain as Windows
   11's: Tasks (the app's own actions), the app's name, Pin to/Unpin from taskbar, End task (ends the
   app with its helper processes) and Close window.
+- **Middle click = force kill:** middle-clicking a running app's taskbar button kills it at once, with
+  its helper processes (a grouped button: every app in the group). Unsaved work is lost without a
+  prompt. On a pinned app that isn't running, middle click works as before.
 - **Volume:** clicking the volume icon on the taskbar lists every application with its own slider, as
   Windows 11 does, drawn with Windows 7's slider, level meter and mute buttons. The sections are named
   as in Windows 7's Volume Mixer: Device, Applications, System Sounds. There are no microphone

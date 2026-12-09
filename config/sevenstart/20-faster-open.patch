@@ -1,0 +1,109 @@
+diff -ruN a/contents/ui/ApplicationsView.qml b/contents/ui/ApplicationsView.qml
+--- a/contents/ui/ApplicationsView.qml
++++ b/contents/ui/ApplicationsView.qml
+@@ -78,6 +78,21 @@
+         reset();
+     }
+ 
++    // Folders collapsed, nothing selected, scrolled to the top: how the list looked on every
++    // opening while the model was rebuilt each time the menu opened. Called after the menu closes.
++    function resetView() {
++        const list = applicationsView.listView;
++        for (let i = 0; i < list.count; i++) {
++            const item = list.itemAtIndex(i);
++            if (item) {
++                item.childItem = null;
++                item.delegateItem.expanded = false;
++            }
++        }
++        list.currentIndex = -1;
++        list.positionViewAtBeginning();
++    }
++
+     Connections {
+         target: kicker
+         function onExpandedChanged() {
+diff -ruN a/contents/ui/KickoffItem.qml b/contents/ui/KickoffItem.qml
+--- a/contents/ui/KickoffItem.qml
++++ b/contents/ui/KickoffItem.qml
+@@ -116,6 +116,9 @@
+         } else {
+             view.model.trigger(model.index, "", null);
+             listItem.reset();
++            // Close the menu here, not only on mouse clicks: after a launch with Enter it stayed
++            // open, and the next Start button press or shortcut only closed it.
++            root.visible = false;
+             //kicker.compactRepresentation.showMenu();
+             Plasmoid.expanded = false;
+         }
+diff -ruN a/contents/ui/KickoffItemChild.qml b/contents/ui/KickoffItemChild.qml
+--- a/contents/ui/KickoffItemChild.qml
++++ b/contents/ui/KickoffItemChild.qml
+@@ -114,6 +114,9 @@
+         } else {
+             childModel.trigger(model.index, "", null);
+             listItem.reset();
++            // Close the menu here, not only on mouse clicks: after a launch with Enter it stayed
++            // open, and the next Start button press or shortcut only closed it.
++            root.visible = false;
+             Plasmoid.expanded = false;
+         }
+     }
+diff -ruN a/contents/ui/MenuRepresentation.qml b/contents/ui/MenuRepresentation.qml
+--- a/contents/ui/MenuRepresentation.qml
++++ b/contents/ui/MenuRepresentation.qml
+@@ -103,15 +103,36 @@
+ 		firstTimePopup = true;
+ 	}
+ 
++	/*
++	 * All Programs (rootModel) is filled once, right after the menu is created, as Kickoff and
++	 * Kicker do, instead of on every opening. The model keeps itself current: it refreshes when the
++	 * KSycoca database changes (kded rebuilds it a second after .desktop files are added or removed).
++	 * A refresh per opening rebuilt the whole tree and every All Programs delegate before the first
++	 * frame, and after an install it first rebuilt KSycoca inside plasmashell, which made those
++	 * openings slow. The first opening of a day still refreshes, so "newly installed" highlights
++	 * end on the right day.
++	 */
++	property string appsModelDay: "" // Day of the last refresh made here, "" before the first one.
++
++	function refreshAppsModel() {
++		rootModel.refresh();
++		if (rootModel.count > 0) { // Not filled yet (e.g. no applet interface): try again on opening.
++			appsModelDay = new Date().toDateString();
++		}
++	}
++
+     onVisibleChanged: {
+ 		popupPosition();
+         if (!visible) {
+             reset();
+ 			firstTimePopup = false;
++			Qt.callLater(appsView.resetView);
+         } else {
+             requestActivate();
+ 			searchField.forceActiveFocus();
+-			rootModel.refresh();
++			if (appsModelDay !== new Date().toDateString()) {
++				refreshAppsModel();
++			}
+ 			setFloatingAvatarPosition();
+         }
+ 
+@@ -927,6 +948,9 @@
+ 
+ 			opacity: showingAllPrograms && !searching
+ 			enabled: opacity !== 0.0
++			// Nothing to draw at opacity 0, so keep the list out of the scene graph until All Programs
++			// is opened: no nodes and textures for it in the menu's frames.
++			visible: showingAllPrograms || opacity > 0
+ 			Behavior on opacity {
+ 				NumberAnimation { easing.type: Easing.Linear; duration: animationDuration*0.66 }
+ 			}
+@@ -1348,5 +1372,6 @@
+ 		faves.listView.currentIndex = -1;
+ 		
+ 		popupPosition();
++		Qt.callLater(refreshAppsModel);
+ 	}
+ }

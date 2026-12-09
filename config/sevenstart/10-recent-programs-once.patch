@@ -1,0 +1,172 @@
+--- a/contents/ui/OftenUsedView.qml
++++ b/contents/ui/OftenUsedView.qml
+@@ -85,20 +85,6 @@
+             }
+         }
+     }
+-    /*
+-     * The KSortFilterProxyModel has a nasty behavior (with this particular
+-     * source model) where only the first row will be updated (twice instantly),
+-     * which invalidates the index list. In that case, we want a full update
+-     * instead of a partial update, so the filtering can update the index map.
+-     */
+-    Timer {
+-        id: refreshTimer
+-        interval: 50
+-        onTriggered: {
+-            Qt.callLater(() => { recentUsageModel.refresh()});
+-        }
+-    }
+-
+     KickoffListView {
+         id: baseView
+ 
+@@ -111,45 +97,120 @@
+         model: KItemModels.KSortFilterProxyModel {
+             id: sortModel
+             sourceModel: recentUsageModel
++            // Used by the context menu (Pin to/Unpin from Start Menu)
+             property var favoritesModel: globalFavorites
+-            property int favoritesCount: sourceModel.favoritesModel.count
+-            property int favoritesFound: 0
++            onFavoritesModelChanged: queueRefilter()
++
+             /*
+-             * Because the trigger function relies on the original model's
+-             * index values, we need a way to map the index values from the filtered
+-             * model to the values from the source model.
++             * As on Windows 7, a pinned program is left out of the recent list
++             * and no program is listed twice. The models name a program in
++             * different ways: favorites as "applications:org.kde.dolphin.desktop"
++             * or "preferred://browser", recent rows as "org.kde.dolphin.desktop"
++             * or, when it was started from its file, "/usr/share/applications/
++             * org.kde.dolphin.desktop". So a program is known by its desktop id
++             * and by the desktop id of the .desktop file it resolves to.
+              */
+-            property list<int> originalIndexList
+-            onFavoritesCountChanged: Qt.callLater(() => { sourceModel.refresh()});
+-            onCountChanged: Qt.callLater(() => {
+-                if(count > Plasmoid.configuration.numberRows) sourceModel.refresh();
+-            })
+-            function trigger(index, str, ptr) {
+-                if(typeof originalIndexList[index] !== "undefined") {
+-                    sourceModel.trigger(originalIndexList[index], str, ptr);
++            property var pinnedIds: new Set()
++
++            function desktopId(id) {
++                const s = id ? id.toString() : "";
++                return s.startsWith("applications:") ? s.substring(13) : s;
++            }
++            function desktopIdFromUrl(url) {
++                const s = url ? url.toString() : "";
++                if (!s.endsWith(".desktop")) {
++                    return "";
+                 }
++                // .desktop files in subdirectories have ids like "kde4-foo.desktop"
++                const i = s.lastIndexOf("/applications/");
++                return i !== -1 ? s.substring(i + 14).replace(/\//g, "-") : s.substring(s.lastIndexOf("/") + 1);
+             }
++            function programIds(model, row) {
++                const index = model.index(row, 0);
++                const roles = model.KItemModels.KRoleNames;
++                return [desktopId(model.data(index, roles.role("favoriteId"))),
++                        desktopIdFromUrl(model.data(index, roles.role("url")))].filter(id => id !== "");
++            }
++            function updatePinnedIds() {
++                const pinned = new Set();
++                const favorites = globalFavorites;
++                for (let row = 0; favorites && row < favorites.rowCount(); row++) {
++                    programIds(favorites, row).forEach(id => pinned.add(id));
++                }
++                pinnedIds = pinned;
++            }
++
++            /*
++             * Stateless, so it gives the same answer whatever rows the proxy
++             * re-checks and in whatever order: a row is shown if its program is
++             * not pinned, no row above it is the same program, and fewer than
++             * numberRows programs above it are shown.
++             */
+             filterRowCallback: function(source_row, source_parent) {
+-                if(source_row == 0) {
+-                    refreshTimer.start();
+-                    originalIndexList.length = 0;
+-                    favoritesFound = 0;
+-                } else {
+-                    refreshTimer.stop();
++                const ids = programIds(sourceModel, source_row);
++                if (ids.length === 0 || ids.some(id => pinnedIds.has(id))) {
++                    return false;
+                 }
+-				const FavoriteIdRole = sourceModel.KItemModels.KRoleNames.role("favoriteId");
+-				const favoriteId = sourceModel.data(sourceModel.index(source_row, 0, source_parent), FavoriteIdRole);
+-                var hasFavorite = favoritesIds.idList.indexOf(favoriteId) === -1
+-                if(!hasFavorite) favoritesFound++;
+-                var shouldAccept = hasFavorite && source_row < (Plasmoid.configuration.numberRows+favoritesFound);
+-                if(shouldAccept) {
+-                    originalIndexList.push(source_row);
++                const listed = new Set();
++                let shown = 0;
++                for (let row = 0; row < source_row; row++) {
++                    const above = programIds(sourceModel, row);
++                    if (above.length === 0 || above.some(id => pinnedIds.has(id))) {
++                        continue;
++                    }
++                    if (!above.some(id => listed.has(id))) {
++                        shown++;
++                    }
++                    above.forEach(id => listed.add(id));
+                 }
+-                return shouldAccept;// - sourceModel.favoritesModel.count;
+-            };
++                return !ids.some(id => listed.has(id)) && shown < Plasmoid.configuration.numberRows;
++            }
++
++            /*
++             * Whether a row is shown depends on the rows above it, but a partial
++             * update (one row inserted, removed or changed) only re-checks the
++             * rows it touches. So every change gets one full re-filter, coalesced.
++             */
++            property bool refilterQueued: false
++            function queueRefilter() {
++                if (!refilterQueued) {
++                    refilterQueued = true;
++                    Qt.callLater(() => sortModel.refilter());
++                }
++            }
++            function refilter() {
++                refilterQueued = false;
++                updatePinnedIds();
++                sortModel.invalidateFilter();
++            }
++
++            function trigger(row, actionId, argument) {
++                const sourceIndex = sortModel.mapToSource(sortModel.index(row, 0));
++                return sourceIndex.valid ? sourceModel.trigger(sourceIndex.row, actionId, argument) : false;
++            }
+ 
++            Component.onCompleted: refilter()
+         }
+     }
++    Connections {
++        target: recentUsageModel
++        function onRowsInserted() { sortModel.queueRefilter(); }
++        function onRowsRemoved() { sortModel.queueRefilter(); }
++        function onRowsMoved() { sortModel.queueRefilter(); }
++        function onDataChanged() { sortModel.queueRefilter(); }
++    }
++    Connections {
++        target: globalFavorites
++        function onRowsInserted() { sortModel.queueRefilter(); }
++        function onRowsRemoved() { sortModel.queueRefilter(); }
++        function onDataChanged() { sortModel.queueRefilter(); }
++        function onModelReset() { sortModel.queueRefilter(); }
++        function onLayoutChanged() { sortModel.queueRefilter(); }
++    }
++    Connections {
++        target: Plasmoid.configuration
++        function onNumberRowsChanged() { sortModel.queueRefilter(); }
++    }
+ 
+ 
+     onFocusChanged: {

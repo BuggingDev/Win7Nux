@@ -245,7 +245,10 @@ On top of upstream, Win7Nux changes two files of the Seven Start menu in its sta
 itself an application launcher (so Plasma's Windows key shortcut opens it) and shows Games in the right
 column, as Windows 7 Ultimate does. Its "Task Manager" entries (Start button, taskbar, Ctrl+Alt+Del)
 start TuxManager7 instead of ksysguard, which Plasma 6 no longer has. Its "Computer" entry opens
-Explorer on the Computer page instead of the file manager at `/`.
+Explorer on the Computer page instead of the file manager at `/`. The patches in `config/sevenstart`
+are applied to it as well: the recent programs list shows each program once and leaves pinned
+programs out, as Windows 7 does. Each run patches the upstream files again, so a changed patch
+replaces the old one, and a patch that no longer fits is skipped and logged.
 
 The volume flyout is Win7Nux's own (`config/volume`), put into AeroThemePlasma's Sound Mixer applet in
 place of its flyout. It uses the applet's Windows 7 artwork and plasma-pa, and keeps the applet's

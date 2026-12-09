@@ -1,0 +1,42 @@
+# Developer and debugging tools that other packages pull in as dependencies.
+# Win7Nux keeps them out of the Start menu and its search, as a Windows 7
+# Start menu would never list them; they still start from a terminal.
+# Applications people install on purpose (IDEs, editors) are not listed.
+# One desktop file name per line; shell wildcards are allowed.
+
+# Qt tools (qt6-tools, qt5-tools)
+assistant.desktop
+designer.desktop
+linguist.desktop
+qdbusviewer.desktop
+pixeltool.desktop
+assistant-qt5.desktop
+designer-qt5.desktop
+linguist-qt5.desktop
+qdbusviewer-qt5.desktop
+
+# Video4Linux test tools (v4l-utils)
+qv4l2.desktop
+qvidcap.desktop
+
+# Build and hardware inspection tools
+cmake-gui.desktop
+lstopo.desktop
+
+# Zeroconf browsers (avahi)
+avahi-discover.desktop
+bssh.desktop
+bvnc.desktop
+
+# Java developer consoles (OpenJDK)
+jconsole-java*.desktop
+jshell-java*.desktop
+
+# KDE developer and crash-debugging tools
+org.kde.drkonqi.coredump.gui.desktop
+org.kde.kdebugsettings.desktop
+org.kde.plasmaengineexplorer.desktop
+org.kde.plasma.themeexplorer.desktop
+org.kde.kuiviewer.desktop
+org.kde.iconexplorer.desktop
+org.kde.kuserfeedback-console.desktop

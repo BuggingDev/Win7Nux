@@ -3,7 +3,8 @@
 #
 #   root-setup.sh files REPO_DIR USER   install Win7Nux itself (scripts, hooks, timer, cmd)
 #   root-setup.sh gtk                   Windows 7 GTK theme (Windows-7-Better)
-#   root-setup.sh extras                wallpaper package, default cursor, font fallback
+#   root-setup.sh extras                wallpaper package, default cursor, font fallback, apps
+#   root-setup.sh apps                  hide developer tools from the Start menu
 #   root-setup.sh plymouth              Windows 7 boot screen (only if Plymouth is installed)
 #   root-setup.sh sddm USER             Windows 7 login screen, default session, SDDM
 set -Euo pipefail
@@ -31,7 +32,8 @@ do_files() {
     install -m 755 "$repo/bin/win7nux" /usr/local/bin/win7nux
 
     install -d -m 755 /etc/pacman.d/hooks
-    install -m 644 "$repo/system/10-win7nux-guard.hook" "$repo/system/90-win7nux-rebuild.hook" /etc/pacman.d/hooks/
+    install -m 644 "$repo/system/10-win7nux-guard.hook" "$repo/system/80-win7nux-hidden-apps.hook" \
+        "$repo/system/90-win7nux-rebuild.hook" /etc/pacman.d/hooks/
     install -m 644 "$repo/system/win7nux-heal.service" "$repo/system/win7nux-heal.timer" /etc/systemd/system/
     systemctl daemon-reload
     systemctl enable win7nux-heal.timer >/dev/null 2>&1 || warn "could not enable win7nux-heal.timer"
@@ -85,6 +87,50 @@ do_extras() {
     # If Segoe UI is missing, prefer Selawik (its metric-compatible stand-in)
     install -m 644 "$W7N_PREFIX/config/50-win7nux-segoe-fallback.conf" /etc/fonts/conf.d/50-win7nux-segoe-fallback.conf
     fc-cache -s >/dev/null 2>&1 || true
+    do_apps
+}
+
+# ----------------------------------------------------------------- apps
+# Developer tools that other packages pull in (config/hidden-apps.txt) stay
+# out of the Start menu and its search: /usr/local/share/applications comes
+# before /usr/share in XDG_DATA_DIRS, so a copy of the entry there with
+# NoDisplay=true hides the original. The copies carry X-Win7Nux-Hidden=true;
+# they are made again whenever an entry changes (pacman hook) and removed
+# when their original or their line in the list is gone. An entry there that
+# Win7Nux did not make is never replaced.
+W7N_HIDDEN_MARK=X-Win7Nux-Hidden=true
+do_apps() {
+    local dir=/usr/local/share/applications list=$W7N_PREFIX/config/hidden-apps.txt
+    local want pat src id f
+    install -d -m 755 "$dir"
+    want=$(mktemp -d)
+    if [ -f "$list" ]; then
+        while IFS= read -r pat; do
+            pat=${pat%%#*}
+            pat=${pat//[[:space:]]/}
+            [ -n "$pat" ] || continue
+            for src in /usr/share/applications/$pat; do
+                [ -f "$src" ] || continue
+                id=${src##*/}
+                [ -e "$dir/$id" ] && ! grep -qx "$W7N_HIDDEN_MARK" "$dir/$id" && continue
+                awk -v mark="$W7N_HIDDEN_MARK" '
+                    function hide() { if (main && !done) { print "NoDisplay=true"; print mark; done = 1 } }
+                    /^\[/ { hide(); main = ($0 == "[Desktop Entry]") }
+                    main && /^NoDisplay=/ { next }
+                    { print }
+                    END { hide() }
+                ' "$src" >"$want/$id"
+            done
+        done <"$list"
+    fi
+    for f in "$dir"/*.desktop; do
+        [ -f "$f" ] && grep -qx "$W7N_HIDDEN_MARK" "$f" && [ ! -e "$want/${f##*/}" ] && rm -f "$f"
+    done
+    for f in "$want"/*.desktop; do
+        [ -f "$f" ] || continue
+        cmp -s "$f" "$dir/${f##*/}" || install -m 644 "$f" "$dir/${f##*/}"
+    done
+    rm -rf "$want"
 }
 
 # ------------------------------------------------------------- plymouth
@@ -269,6 +315,7 @@ case "${1:-}" in
     files) do_files "${2:?repo dir}" "${3:?user}" ;;
     gtk) do_gtk ;;
     extras) do_extras ;;
+    apps) do_apps ;;
     plymouth) do_plymouth ;;
     sddm) do_sddm "${2:?user}" ;;
     *) die "usage: $0 files|gtk|extras|plymouth|sddm" ;;

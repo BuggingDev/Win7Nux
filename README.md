@@ -70,7 +70,8 @@ Gerekenler: CachyOS ya da başka bir Arch tabanlı sistem, KDE Plasma 6.6 veya �
 - **Küçük ayrıntılar:** cmd görünümlü *Komut İstemi* (`C:\Windows\system32\cmd.exe`), masaüstünde
   Geri Dönüşüm Kutusu, Windows tuşu Başlat menüsünü açar, Başlat menüsünde Oyunlar, Win+Tab = Flip 3D,
   Alt+Tab = Aero küçük resimler, Windows 7 animasyon hızı. Hesabının resmi yoksa Windows 7'deki gibi
-  bir resim (Plasma'nın ayçiçeği avatarı) atanır.
+  bir resim (Plasma'nın ayçiçeği avatarı) atanır. Başka paketlerin getirdiği geliştirici araçları
+  (Qt Designer, CMake GUI gibi) Başlat menüsünde ve aramasında görünmez.
 
 ### Hafiflik
 
@@ -172,7 +173,8 @@ Requirements: CachyOS or another Arch-based system, KDE Plasma 6.6 or newer, x86
 - **Details:** a cmd-style *Command Prompt* (`C:\Windows\system32\cmd.exe`), the Recycle Bin on the
   desktop, the Windows key opens the Start menu, Games in the Start menu, Win+Tab = Flip 3D,
   Alt+Tab = Aero thumbnails, Windows 7 animation speed. If your account has no picture it gets one, as
-  in Windows 7 (Plasma's sunflower avatar).
+  in Windows 7 (Plasma's sunflower avatar). Developer tools that other packages pull in (Qt Designer,
+  CMake GUI and the like) stay out of the Start menu and its search.
 
 ### Lightweight
 
@@ -228,7 +230,8 @@ theme and boot screen come back. Copied Windows fonts stay in `/usr/local/share/
 | Sources, builds, staging | `/var/lib/win7nux` (root only) |
 | Build log | `/var/log/win7nux/build.log` |
 | Scripts | `/usr/local/lib/win7nux`, command `/usr/local/bin/win7nux` |
-| pacman hooks | `/etc/pacman.d/hooks/10-win7nux-guard.hook`, `90-win7nux-rebuild.hook` |
+| pacman hooks | `/etc/pacman.d/hooks/10-win7nux-guard.hook`, `80-win7nux-hidden-apps.hook`, `90-win7nux-rebuild.hook` |
+| Hidden developer tools | copies of their menu entries with `NoDisplay=true` in `/usr/local/share/applications` (list: `config/hidden-apps.txt`) |
 | Retry timer | `win7nux-heal.timer` (does nothing unless a rebuild is pending) |
 | Task Manager | `/usr/local/bin/taskmgr` (TuxManager7), settings in `~/.config/TuxManager7` |
 | Explorer | `/usr/local/bin/explorer` (Linux Explorer fork), its library `/usr/lib/libAeroQt.so*` (libAeroQt) |

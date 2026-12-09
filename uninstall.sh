@@ -116,7 +116,8 @@ root_part() {
     # updates must no longer rebuild anything
     systemctl disable --now win7nux-heal.timer >/dev/null 2>&1 || true
     rm -f /etc/systemd/system/win7nux-heal.service /etc/systemd/system/win7nux-heal.timer
-    rm -f /etc/pacman.d/hooks/10-win7nux-guard.hook /etc/pacman.d/hooks/90-win7nux-rebuild.hook
+    rm -f /etc/pacman.d/hooks/10-win7nux-guard.hook /etc/pacman.d/hooks/80-win7nux-hidden-apps.hook \
+        /etc/pacman.d/hooks/90-win7nux-rebuild.hook
     systemctl daemon-reload
 
     # login screen and login manager: every value Win7Nux set goes back to
@@ -221,6 +222,10 @@ root_part() {
     rm -f /usr/local/share/konsole/CommandPrompt.profile /usr/local/share/konsole/CommandPrompt.colorscheme \
         /usr/local/share/konsole/CommandPrompt.colors
     rm -f /usr/local/share/applications/win7nux-cmd.desktop /etc/xdg/autostart/win7nux-firstlogin.desktop
+    # the hidden copies of developer tools' menu entries (root-setup.sh apps)
+    for f in /usr/local/share/applications/*.desktop; do
+        if [ -f "$f" ] && grep -qx 'X-Win7Nux-Hidden=true' "$f"; then rm -f "$f"; fi
+    done
     rm -f /etc/fonts/conf.d/50-win7nux-segoe-fallback.conf
     f=/usr/share/icons/default/index.theme
     if grep -qs '^Inherits=aero-drop' "$f" && ! pacman -Qo "$f" >/dev/null 2>&1; then rm -f "$f"; fi

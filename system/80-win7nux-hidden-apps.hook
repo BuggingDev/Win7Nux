@@ -1,0 +1,13 @@
+# Developer tools that a package update brings stay out of the Start menu
+# (config/hidden-apps.txt).
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Path
+Target = usr/share/applications/*.desktop
+
+[Action]
+Description = Win7Nux: hiding developer tools from the Start menu...
+When = PostTransaction
+Exec = /usr/local/lib/win7nux/root-setup.sh apps

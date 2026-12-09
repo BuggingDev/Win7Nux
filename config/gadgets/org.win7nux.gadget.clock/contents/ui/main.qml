@@ -60,9 +60,9 @@ PlasmoidItem {
                     radius: width / 2
                     gradient: Gradient {
                         GradientStop { position: 0; color: frame.f[0] }
-                        GradientStop { position: 0.45; color: Qt.darker(frame.f[0], 1.25) }
-                        GradientStop { position: 0.8; color: Qt.darker(frame.f[0], 1.9) }
-                        GradientStop { position: 1; color: Qt.darker(frame.f[0], 1.15) }
+                        GradientStop { position: 0.5; color: Qt.darker(frame.f[0], 1.18) }
+                        GradientStop { position: 0.85; color: Qt.darker(frame.f[0], 1.55) }
+                        GradientStop { position: 1; color: Qt.darker(frame.f[0], 1.3) }
                     }
                 }
                 // inner bright lip
@@ -70,7 +70,7 @@ PlasmoidItem {
                     anchors.fill: parent; anchors.margins: 5 * frame.u
                     radius: width / 2
                     gradient: Gradient {
-                        GradientStop { position: 0; color: Qt.darker(frame.f[0], 1.7) }
+                        GradientStop { position: 0; color: Qt.darker(frame.f[0], 1.45) }
                         GradientStop { position: 1; color: frame.f[0] }
                     }
                 }
@@ -138,8 +138,8 @@ PlasmoidItem {
                     antialiasing: true
                 }
             }
-            Hand { angle: (frame.h % 12) * 30 + frame.m / 2; length: 37 * frame.u; tail: 12 * frame.u; thickness: 2.4 * frame.u; color: frame.f[6] }
-            Hand { angle: frame.m * 6; length: 55 * frame.u; tail: 15 * frame.u; thickness: 1.6 * frame.u; color: frame.f[6] }
+            Hand { angle: (frame.h % 12) * 30 + frame.m / 2; length: 37 * frame.u; tail: 12 * frame.u; thickness: 1.6 * frame.u; color: frame.f[6] }
+            Hand { angle: frame.m * 6; length: 55 * frame.u; tail: 15 * frame.u; thickness: 1.2 * frame.u; color: frame.f[6] }
             Hand {
                 visible: Plasmoid.configuration.showSecondHand
                 angle: frame.s * 6; length: 52 * frame.u; tail: 14 * frame.u; thickness: 1.2 * frame.u; color: frame.f[7]

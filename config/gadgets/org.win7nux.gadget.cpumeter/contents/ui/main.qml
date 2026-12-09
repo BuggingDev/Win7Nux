@@ -3,8 +3,9 @@
     drawn in QML. Measured against Windows 7's CPU Meter at 100 %: in the
     large size a 104 px CPU dial and a 75 px memory dial joined by a chrome
     bridge (198 px wide), the small size is the same scaled to 130 px. White
-    faces, red tick marks, an orange-to-red band from 70 to 100 %, a short red
-    needle, a grey hub with a chip and a black digital readout.
+    faces, long thin red ticks, a wide soft peach-to-red band from 55 to 100 %,
+    a slim red needle, a glass bead, a grey hub with a chip and a small black
+    digital readout.
     Values come from ksystemstats (org.kde.ksysguard.sensors), once a second
     and only while the gadget can be seen.
     SPDX-License-Identifier: MIT
@@ -76,27 +77,59 @@ PlasmoidItem {
                 border.color: "#80808080"
                 border.width: Math.max(1, dial.r * 0.015)
                 gradient: Gradient {
-                    GradientStop { position: 0; color: "#e6e6e6" }
-                    GradientStop { position: 0.2; color: "#ffffff" }
-                    GradientStop { position: 1; color: "#ececec" }
+                    GradientStop { position: 0; color: "#f2f2f2" }
+                    GradientStop { position: 0.25; color: "#ffffff" }
+                    GradientStop { position: 1; color: "#f4f4f4" }
                 }
 
-                // orange-to-red band, 70..100 %
-                Repeater {
-                    model: 28
-                    Item {
-                        required property int index
-                        anchors.fill: parent
-                        rotation: dial.ang(70 + index * 30 / 27)
-                        Rectangle {
-                            x: (parent.width - width) / 2; y: dial.fr * 0.04
-                            width: dial.fr * 0.12; height: dial.fr * 0.3
-                            color: Qt.rgba(1, 0.78 - 0.56 * index / 27, 0.45 - 0.3 * index / 27, 0.55 + 0.45 * index / 27)
-                            antialiasing: true
+                // grey shading along the inside of the rim
+                Shape {
+                    anchors.fill: parent
+                    ShapePath {
+                        strokeColor: "transparent"
+                        fillGradient: RadialGradient {
+                            centerX: dial.fr; centerY: dial.fr; centerRadius: dial.fr
+                            focalX: dial.fr; focalY: dial.fr * 0.8
+                            GradientStop { position: 0; color: "#00000000" }
+                            GradientStop { position: 0.7; color: "#00000000" }
+                            GradientStop { position: 0.92; color: "#1c000000" }
+                            GradientStop { position: 1; color: "#40000000" }
+                        }
+                        PathAngleArc { centerX: dial.fr; centerY: dial.fr; radiusX: dial.fr; radiusY: dial.fr; startAngle: 0; sweepAngle: 360 }
+                    }
+                }
+                // warning band, 55..100 %: one ring sector, a conical gradient
+                // from a faint peach to red (Qt's conical angle runs counter-
+                // clockwise from 3 o'clock; the band runs from +76.5 to -45)
+                Shape {
+                    anchors.fill: parent
+                    ShapePath {
+                        strokeColor: "transparent"
+                        fillGradient: ConicalGradient {
+                            centerX: dial.fr; centerY: dial.fr
+                            angle: -45
+                            GradientStop { position: 0; color: "#f2200c" }
+                            GradientStop { position: 0.12; color: "#f86a1c" }
+                            GradientStop { position: 0.24; color: "#a0ffb050" }
+                            GradientStop { position: 0.34; color: "#00ffd8a0" }
+                            GradientStop { position: 0.99; color: "#00ffd8a0" }
+                            GradientStop { position: 1; color: "#f2200c" }
+                        }
+                        PathAngleArc {
+                            centerX: dial.fr; centerY: dial.fr
+                            radiusX: dial.fr * 0.96; radiusY: radiusX
+                            startAngle: -76.5; sweepAngle: 121.5
+                            moveToStart: true
+                        }
+                        PathAngleArc {
+                            centerX: dial.fr; centerY: dial.fr
+                            radiusX: dial.fr * 0.64; radiusY: radiusX
+                            startAngle: 45; sweepAngle: -121.5
+                            moveToStart: false
                         }
                     }
                 }
-                // red ticks every 10 %
+                // long thin red ticks every 10 %
                 Repeater {
                     model: 11
                     Item {
@@ -104,9 +137,9 @@ PlasmoidItem {
                         anchors.fill: parent
                         rotation: dial.ang(index * 10)
                         Rectangle {
-                            x: (parent.width - width) / 2; y: dial.fr * 0.06
-                            width: Math.max(1, dial.fr * 0.035); height: dial.fr * 0.15
-                            color: "#c41a1a"
+                            x: (parent.width - width) / 2; y: dial.fr * 0.05
+                            width: Math.max(1, dial.fr * 0.022); height: dial.fr * 0.22
+                            color: "#c81c1c"
                             antialiasing: true
                         }
                     }
@@ -114,36 +147,46 @@ PlasmoidItem {
                 // the dark red block at zero
                 Item {
                     anchors.fill: parent
-                    rotation: dial.ang(1.5)
+                    rotation: dial.ang(1)
                     Rectangle {
-                        x: (parent.width - width) / 2; y: dial.fr * 0.05
-                        width: dial.fr * 0.16; height: dial.fr * 0.13
-                        color: "#a8241c"
+                        x: (parent.width - width) / 2; y: dial.fr * 0.06
+                        width: dial.fr * 0.13; height: dial.fr * 0.17
+                        color: "#b02a20"
                         antialiasing: true
                     }
                 }
-                // needle: a short red arrow between hub and scale
+                // small glass bead at the lower left of the hub
+                Rectangle {
+                    x: dial.fr * 0.45 - width / 2; y: dial.fr * 1.32 - height / 2
+                    width: dial.fr * 0.15; height: width; radius: width / 2
+                    border.color: "#909090"
+                    gradient: Gradient {
+                        GradientStop { position: 0; color: "#ffffff" }
+                        GradientStop { position: 1; color: "#a8a8a8" }
+                    }
+                }
+                // needle: slim red spike from the hub towards the scale
                 Item {
                     anchors.fill: parent
                     // no needle animation: it kept the renderer busy most of every second
                     rotation: dial.ang(dial.value)
                     Shape {
-                        x: dial.fr - dial.fr * 0.11; y: dial.fr * 0.3
-                        width: dial.fr * 0.22; height: dial.fr * 0.36
+                        x: dial.fr - width / 2; y: dial.fr * 0.3
+                        width: dial.fr * 0.14; height: dial.fr * 0.46
                         preferredRendererType: Shape.CurveRenderer
                         ShapePath {
-                            strokeColor: "#7a0000"; strokeWidth: 1
+                            strokeColor: "#900000"; strokeWidth: 0.8
                             fillGradient: LinearGradient {
-                                x1: 0; y1: 0; x2: dial.fr * 0.22; y2: 0
-                                GradientStop { position: 0; color: "#ff3a1a" }
-                                GradientStop { position: 1; color: "#b80800" }
+                                x1: 0; y1: 0; x2: dial.fr * 0.14; y2: 0
+                                GradientStop { position: 0; color: "#ff4020" }
+                                GradientStop { position: 1; color: "#c00800" }
                             }
-                            startX: dial.fr * 0.11; startY: 0
-                            PathLine { x: dial.fr * 0.22; y: dial.fr * 0.14 }
-                            PathLine { x: dial.fr * 0.18; y: dial.fr * 0.36 }
-                            PathLine { x: dial.fr * 0.04; y: dial.fr * 0.36 }
+                            startX: dial.fr * 0.07; startY: 0
+                            PathLine { x: dial.fr * 0.14; y: dial.fr * 0.14 }
+                            PathLine { x: dial.fr * 0.1; y: dial.fr * 0.46 }
+                            PathLine { x: dial.fr * 0.04; y: dial.fr * 0.46 }
                             PathLine { x: 0; y: dial.fr * 0.14 }
-                            PathLine { x: dial.fr * 0.11; y: 0 }
+                            PathLine { x: dial.fr * 0.07; y: 0 }
                         }
                     }
                 }
@@ -172,21 +215,22 @@ PlasmoidItem {
                         }
                     }
                 }
-                // digital readout
+                // digital readout: about 30 x 13 px on the large CPU dial
                 Rectangle {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    y: dial.fr * 1.45
-                    width: dial.fr * 0.68; height: dial.fr * 0.33
+                    y: dial.fr * 1.47
+                    width: dial.fr * 0.62; height: dial.fr * 0.28
                     radius: dial.fr * 0.03
+                    border.color: "#60808080"
                     gradient: Gradient {
-                        GradientStop { position: 0; color: "#3a3a3a" }
-                        GradientStop { position: 0.5; color: "#0c0c0c" }
+                        GradientStop { position: 0; color: "#404040" }
+                        GradientStop { position: 0.5; color: "#101010" }
                         GradientStop { position: 1; color: "#000000" }
                     }
                     Text {
                         anchors.centerIn: parent
                         text: (Math.round(dial.value) < 10 ? "0" : "") + Math.min(100, Math.round(dial.value)) + "%"
-                        color: "white"; font.pixelSize: dial.fr * 0.27
+                        color: "white"; font.pixelSize: dial.fr * 0.22
                     }
                 }
                 // glass reflection
@@ -201,17 +245,17 @@ PlasmoidItem {
             }
         }
 
-        // chrome bridge between the two dials
+        // chrome bridge joining the two dials (centres 85 px apart at -26 degrees)
         Rectangle {
-            x: 70 * frame.k; y: 34 * frame.k
-            width: 78 * frame.k; height: 58 * frame.k
-            radius: 26 * frame.k
-            rotation: -24
+            x: (103.5 - 44) * frame.k; y: (65.5 - 34) * frame.k
+            width: 88 * frame.k; height: 68 * frame.k
+            radius: 30 * frame.k
+            rotation: -25.7
             border.color: "#505456"
             gradient: Gradient {
-                GradientStop { position: 0; color: "#f4f4f4" }
-                GradientStop { position: 0.6; color: "#a4a8aa" }
-                GradientStop { position: 1; color: "#6c7072" }
+                GradientStop { position: 0; color: "#fafafa" }
+                GradientStop { position: 0.45; color: "#c4c8ca" }
+                GradientStop { position: 1; color: "#5c6062" }
             }
         }
         Dial {

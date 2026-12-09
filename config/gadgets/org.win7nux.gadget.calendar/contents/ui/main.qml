@@ -179,7 +179,7 @@ PlasmoidItem {
                             text: frame.loc.dayName(wd, Locale.NarrowFormat)
                             color: wd === frame.today.getDay() && month.mon === frame.today.getMonth()
                                    && month.year === frame.today.getFullYear() ? frame.orange : "#707070"
-                            font.pixelSize: 11 * frame.u; font.bold: true
+                            font.pixelSize: 10.5 * frame.u; font.bold: true
                         }
                     }
                     Repeater {
@@ -202,7 +202,7 @@ PlasmoidItem {
                                 anchors.centerIn: parent
                                 text: parent.label
                                 color: parent.isToday ? "white" : parent.inMonth ? "#1a1a1a" : "#c0c0c0"
-                                font.pixelSize: 11 * frame.u
+                                font.pixelSize: 10.5 * frame.u
                             }
                             MouseArea {
                                 id: cell

@@ -41,6 +41,9 @@ Item {
     signal menuRequested(Item anchorItem)
     signal sliderReleased()
 
+    // While true the flyout keeps its list of lines as it is
+    readonly property bool sliderPressed: slider.pressed
+
     readonly property bool muted: pulseObject ? pulseObject.muted : false
 
     // Every line keeps its name and slider at the same distance from the

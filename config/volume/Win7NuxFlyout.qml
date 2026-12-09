@@ -178,7 +178,38 @@ Item {
         rebuildTimer.restart();
     }
 
+    // Sliders held down. The list is not rebuilt meanwhile: a row added or
+    // removed under the pointer would move the lines, so that the drag or the
+    // next click would land on another line (another stream).
+    property int pressedSliders: 0
+    onPressedSlidersChanged: {
+        if (pressedSliders === 0 && pendingRebuild) {
+            scheduleRebuild();
+        }
+    }
+    property bool pendingRebuild: false
+    function notePress(pressed) {
+        pressedSliders = Math.max(0, pressedSliders + (pressed ? 1 : -1));
+    }
+
+    // Event sounds (media.role "event", "alert", "notification": notification
+    // sounds, and libcanberra's click
+    // sound the flyout itself plays when a slider is let go) are Windows 7's
+    // System Sounds, which has its own line; as lines of their own they came
+    // and went within a second and moved every line under the pointer
+    function isEventSound(s) {
+        const p = s.stream && s.stream.properties ? s.stream.properties : {};
+        const c = streamProps(s);
+        const role = String(p["media.role"] || c["media.role"] || "").toLowerCase();
+        return ["event", "alert", "notification"].indexOf(role) >= 0;
+    }
+
     function rebuild() {
+        if (pressedSliders > 0) {
+            pendingRebuild = true;
+            return;
+        }
+        pendingRebuild = false;
         const items = [];
         for (let i = 0; i < windowItems.count; i++) {
             const w = windowItems.objectAt(i);
@@ -192,7 +223,7 @@ Item {
         }
         for (let i = 0; i < streamItems.count; i++) {
             const s = streamItems.objectAt(i);
-            if (s && s.stream) {
+            if (s && s.stream && !isEventSound(s)) {
                 const names = streamNames(s);
                 const pid = streamProps(s)["application.process.id"];
                 if (pid) {
@@ -531,6 +562,7 @@ Item {
                 deviceMenu.visualParent = anchorItem;
                 deviceMenu.openRelative();
             }
+            onSliderPressedChanged: flyout.notePress(sliderPressed)
             onSliderReleased: {
                 if (volumeConfig.audioFeedback && flyout.sink) {
                     feedback.play(flyout.sink.index);
@@ -591,6 +623,8 @@ Item {
                         fallbackIcon: "audio-volume-high"
                         levelMeter: false
                         wheelStep: flyout.wheelStep
+                        onSliderPressedChanged: flyout.notePress(sliderPressed)
+                        Component.onDestruction: if (sliderPressed) flyout.notePress(false)
                     }
                 }
 
@@ -609,6 +643,8 @@ Item {
                         label: modelData.label
                         iconName: modelData.icon
                         wheelStep: flyout.wheelStep
+                        onSliderPressedChanged: flyout.notePress(sliderPressed)
+                        Component.onDestruction: if (sliderPressed) flyout.notePress(false)
                     }
                 }
             }

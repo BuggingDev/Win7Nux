@@ -1,6 +1,6 @@
 [Appearance]
 ColorScheme=CommandPrompt
-Font=Cascadia Mono,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+Font=Consolas,11,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
 LineSpacing=0
 
 [Cursor Options]

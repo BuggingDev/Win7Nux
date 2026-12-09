@@ -264,6 +264,15 @@ local_fixes() { # name
         sed -i 's|^\( *\)visible: count != 0$|\1visible: false // Win7Nux: no microphone, as in Windows 7|' "$f"
         grep -q 'Win7Nux' "$f" || log "local fix: volume MixerWindow.qml not patched (layout changed)"
     fi
+    # The volume flyout is the mixer itself: the tray draws neither its footer
+    # link nor its pin under a flyout that sets win7nuxNoFooter
+    f=$STG/$1/usr/share/plasma/plasmoids/io.gitgud.wackyideas.systemtray/contents/ui/ExpandedRepresentation.qml
+    if [ -f "$f" ] && ! grep -q 'win7nuxNoFooter' "$f"; then
+        sed -i -e 's|^\(    property bool useTransparentFlyout: .*\)$|\1\n    // Win7Nux: no footer under a flyout that asks for none (the volume flyout)\n    readonly property bool noFooter: !!(container.activeApplet \&\& container.activeApplet.fullRepresentationItem \&\& container.activeApplet.fullRepresentationItem.win7nuxNoFooter === true)|' \
+            -e 's|^\(        visible: !hiddenItemsView.visible && Plasmoid.configuration.showPinButton\)$|\1 \&\& !popup.noFooter|' \
+            -e 's|^\(        visible: trayHeading.applet && trayHeading.applet.plasmoid.internalAction("configure")\)$|\1 \&\& !popup.noFooter|' "$f"
+        [ "$(grep -c 'noFooter' "$f")" -ge 3 ] || log "local fix: systemtray ExpandedRepresentation.qml not patched (layout changed)"
+    fi
     return 0
 }
 

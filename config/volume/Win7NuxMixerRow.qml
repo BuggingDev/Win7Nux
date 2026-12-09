@@ -20,10 +20,14 @@ import org.kde.plasma.private.volume
 Item {
     id: row
 
-    // A sink, a sink input (an application) or a stream-restore entry
+    // A sink, a stream-restore entry, or the flyout's AppVolume (every
+    // stream of one application, also while it is silent)
     property QtObject pulseObject: null
+    // What the level meter follows (an application's first live stream)
+    property QtObject meterObject: pulseObject
     property string label
-    property string iconName
+    // An icon name, or a window's icon
+    property var iconName: ""
     property string fallbackIcon: "application-x-executable"
     property int iconSize: 24
     // Stream-restore entries have no level to show
@@ -44,7 +48,22 @@ Item {
     readonly property int iconColumn: 32
 
     implicitWidth: 260
-    implicitHeight: Math.max(iconSize, nameLine.height + controls.implicitHeight) + 2
+    implicitHeight: Math.max(iconSize, nameLine.height + controls.implicitHeight)
+
+    function setVolume(v) {
+        if (typeof pulseObject.setAppVolume === "function") {
+            pulseObject.setAppVolume(v);
+        } else {
+            pulseObject.volume = v;
+        }
+    }
+    function setMuted(m) {
+        if (typeof pulseObject.setAppMuted === "function") {
+            pulseObject.setAppMuted(m);
+        } else {
+            pulseObject.muted = m;
+        }
+    }
 
     Kirigami.Icon {
         id: icon
@@ -71,9 +90,8 @@ Item {
             leftMargin: row.iconColumn + 8
             right: parent.right
             top: parent.top
-            topMargin: 1
         }
-        height: nameText.implicitHeight + 2
+        height: nameText.implicitHeight
 
         // Windows 7's mixer: a flat button, framed under the pointer
         KSvg.FrameSvgItem {
@@ -157,11 +175,13 @@ Item {
             value: to, (row.pulseObject ? row.pulseObject.volume : 0)
             enabled: row.pulseObject ? row.pulseObject.volumeWritable !== false : false
             muted: row.muted
-            volumeObject: row.levelMeter ? row.pulseObject : null
+            volumeObject: row.levelMeter ? row.meterObject : null
 
             onMoved: {
-                row.pulseObject.volume = value;
-                row.pulseObject.muted = false;
+                row.setVolume(value);
+                if (row.muted) {
+                    row.setMuted(false);
+                }
             }
             onPressedChanged: {
                 if (!pressed) {
@@ -175,13 +195,13 @@ Item {
         MouseArea {
             id: muteButton
 
-            Layout.preferredWidth: 28
-            Layout.preferredHeight: 24
+            Layout.preferredWidth: 26
+            Layout.preferredHeight: 20
             Layout.alignment: Qt.AlignVCenter
 
             enabled: row.pulseObject !== null
             hoverEnabled: true
-            onClicked: row.pulseObject.muted = !row.pulseObject.muted
+            onClicked: row.setMuted(!row.muted)
 
             KSvg.FrameSvgItem {
                 anchors.fill: parent

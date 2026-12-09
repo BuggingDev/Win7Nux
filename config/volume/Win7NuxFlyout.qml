@@ -13,42 +13,393 @@
 //
 // No microphone controls: Windows 7 has none in its flyout or its mixer.
 //
+// The flyout is the mixer: no "Mixer" link, and the tray draws no footer under
+// it (win7nuxNoFooter, read by the tray as patched by lib/build-atp.sh).
+//
+// Applications are listed as in Windows' mixer: an application that has played
+// sound stays listed while it runs, silent or not. PipeWire keeps a stream
+// only while it plays, and pipewire-pulse's stream-restore list holds only the
+// event sounds (WirePlumber keeps the rest to itself), so the flyout remembers
+// every application it has seen play (name, icon, the names it goes by,
+// volume, mute) in ~/.config/win7nux-volumerc, and lists a remembered one for
+// as long as Plasma's task manager shows a window of it. One row per
+// application: its live streams, its remembered entry and its windows are
+// joined by any name they share (application name, id, binary, flatpak id,
+// desktop id, process id), so Firefox/firefox/org.mozilla.firefox or Steam,
+// steamwebhelper and com.valvesoftware.Steam are one row. A volume or mute set
+// while an application is silent is kept and given to its next stream.
+//
 // It replaces the applet's fullRepresentation (main.qml), and uses only the
-// applet's svgs/control.svg, its MixerWindow.qml (the "Mixer" link) and its
-// mixerWindow property; everything else comes from plasma-pa.
+// applet's svgs/control.svg; everything else comes from plasma-pa and the
+// task manager.
 
+import QtCore
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Window
 
 import org.kde.kirigami as Kirigami
 import org.kde.plasma.components as PC3
 import org.kde.plasma.extras as PlasmaExtras
 import org.kde.plasma.plasmoid
 import org.kde.plasma.private.volume
+import org.kde.taskmanager as TaskManager
 
 Item {
     id: flyout
 
     // Read by AeroThemePlasma's tray to size its popup
-    property int flyoutIntendedWidth: 300
+    property int flyoutIntendedWidth: 290
+    // The tray (as Win7Nux patches it) draws neither its footer link nor its
+    // pin under this flyout
+    readonly property bool win7nuxNoFooter: true
     // About six applications show at once; more scroll
-    readonly property int maximumListHeight: 6 * 47
+    readonly property int maximumListHeight: 6 * 38
 
     implicitWidth: flyoutIntendedWidth
     implicitHeight: content.implicitHeight + content.anchors.topMargin + content.anchors.bottomMargin
 
-    // The tray's footer link (the applet's title, "Mixer") calls this: the
-    // Windows 7 Volume Mixer window, opened as the applet itself opens it
-    function overrideFunction() {
-        if (!main.mixerWindow) {
-            main.mixerWindow = Qt.createQmlObject("MixerWindow {}", main);
-            main.mixerWindow.visible = true;
-        } else {
-            main.mixerWindow.visibility = Window.AutomaticVisibility;
+    // ---- Applications: live streams, remembered applications, windows ----
+
+    // Rows of the Applications list: { key, label, icon, streams }
+    property var rows: []
+    property string rowsSignature: ""
+    // What the flyout remembers: key -> { aliases, name, icon, volume, muted,
+    // pending (set while silent, for the next stream), seen }
+    property var memory: ({})
+    property int memoryRevision: 0
+
+    Settings {
+        id: store
+        location: StandardPaths.writableLocation(StandardPaths.GenericConfigLocation) + "/win7nux-volumerc"
+        category: "Applications"
+        property string remembered: "{}"
+    }
+
+    Component.onCompleted: {
+        try {
+            memory = JSON.parse(store.remembered) || {};
+        } catch (e) {
+            memory = {};
         }
-        main.mixerWindow.raise();
-        main.mixerWindow.requestActivate();
+        rebuild();
+    }
+
+    function saveMemory() {
+        const keys = Object.keys(memory);
+        if (keys.length > 64) {
+            keys.sort((a, b) => (memory[b].seen || 0) - (memory[a].seen || 0));
+            for (const k of keys.slice(64)) {
+                delete memory[k];
+            }
+        }
+        store.remembered = JSON.stringify(memory);
+        store.sync();
+        memoryRevision++;
+    }
+
+    // Names that say nothing about which application it is
+    readonly property var genericNames: ["", "python", "python3", "sh", "bash", "java", "node", "electron",
+        "wine", "wine64", "wine-preloader", "wine64-preloader", "wineserver", "qml", "qml6", "bwrap",
+        "pipewire", "pw-play", "pw-cat", "paplay", "pacat", "aplay", "gst-launch-1.0", "mono", "plasmashell", "unknown"]
+    // Helpers that play for an application of another name
+    readonly property var helperNames: ({
+        "steamwebhelper": "steam", "steam-runtime": "steam", "chrome": "google-chrome",
+        "chromium-browser": "chromium", "code-oss": "code", "spotify-launcher": "spotify"
+    })
+
+    function normName(value) {
+        let s = String(value || "").trim().toLowerCase();
+        s = s.replace(/^.*[\/:]/, "").replace(/\.desktop$/, "");
+        const parts = s.split(".");
+        if (parts.length >= 3) {   // org.mozilla.firefox, com.valvesoftware.Steam
+            s = parts[parts.length - 1];
+        }
+        s = s.replace(/^\./, "").replace(/(-wrapped|-bin|-esr|-nightly|-beta)$/, "");
+        if (helperNames[s]) {
+            s = helperNames[s];
+        }
+        return genericNames.indexOf(s) >= 0 ? "" : s;
+    }
+    function addName(list, value) {
+        const n = normName(value);
+        if (n && list.indexOf(n) < 0) {
+            list.push(n);
+        }
+    }
+
+    function streamProps(s) {
+        return s.client && s.client.properties ? s.client.properties : {};
+    }
+    function streamNames(s) {
+        const p = streamProps(s), names = [];
+        for (const key of ["application.name", "application.id", "application.process.binary",
+                           "pipewire.access.portal.app_id", "application.icon_name"]) {
+            addName(names, p[key]);
+        }
+        if (s.client) {
+            addName(names, s.client.name);
+        }
+        return names;
+    }
+    function windowNames(w) {
+        const names = [];
+        addName(names, w.appId);
+        addName(names, w.appName);
+        addName(names, w.launcherUrl ? w.launcherUrl.toString() : "");
+        return names;
+    }
+
+    // The stream's icon, else what its client says about the application
+    function streamIcon(s) {
+        if (s.iconName) {
+            return s.iconName;
+        }
+        const p = streamProps(s);
+        for (const key of ["application.icon_name", "application.id", "application.process.binary"]) {
+            if (p[key] && normName(p[key])) {
+                return String(p[key]).toLowerCase();
+            }
+        }
+        return "";
+    }
+    function streamLabel(s) {
+        if (s.client && s.client.name && s.client.name !== "pipewire-media-session") {
+            return s.client.name;
+        }
+        return s.name ? s.name : i18n("Unknown application");
+    }
+
+    Timer {
+        id: rebuildTimer
+        interval: 150
+        onTriggered: flyout.rebuild()
+    }
+    function scheduleRebuild() {
+        rebuildTimer.restart();
+    }
+
+    function rebuild() {
+        const items = [];
+        for (let i = 0; i < windowItems.count; i++) {
+            const w = windowItems.objectAt(i);
+            if (w && w.isWindow) {
+                const names = windowNames(w);
+                if (w.pid > 0) {
+                    names.push("pid:" + w.pid);
+                }
+                items.push({ kind: "w", w: w, names: names });
+            }
+        }
+        for (let i = 0; i < streamItems.count; i++) {
+            const s = streamItems.objectAt(i);
+            if (s && s.stream) {
+                const names = streamNames(s);
+                const pid = streamProps(s)["application.process.id"];
+                if (pid) {
+                    names.push("pid:" + pid);
+                }
+                if (names.length === 0) {
+                    names.push("stream:" + s.stream.index);
+                }
+                items.push({ kind: "s", s: s, names: names });
+            }
+        }
+        for (const key in memory) {
+            items.push({ kind: "m", key: key, names: (memory[key].aliases || []).slice() });
+        }
+
+        // Join everything that shares a name
+        const parent = items.map((_, i) => i);
+        const find = i => parent[i] === i ? i : (parent[i] = find(parent[i]));
+        const owner = {};
+        items.forEach((it, i) => it.names.forEach(n => {
+            if (n in owner) {
+                parent[find(i)] = find(owner[n]);
+            } else {
+                owner[n] = i;
+            }
+        }));
+        const groups = {};
+        items.forEach((it, i) => {
+            const g = find(i);
+            (groups[g] = groups[g] || { w: [], s: [], m: [] })[it.kind].push(it);
+        });
+
+        let changed = false;
+        const now = Date.now();
+        const result = [];
+        for (const g in groups) {
+            const grp = groups[g];
+            if (grp.s.length === 0 && !(grp.m.length > 0 && grp.w.length > 0)) {
+                continue;   // never played, or remembered but not running
+            }
+            // One remembered entry per application
+            let key = grp.m.length ? grp.m[0].key : "";
+            for (const extra of grp.m.slice(1)) {
+                const e = memory[extra.key];
+                memory[key].aliases = (memory[key].aliases || []).concat(e.aliases || []);
+                delete memory[extra.key];
+                changed = true;
+            }
+            const live = grp.s.map(it => it.s);
+            if (!key) {
+                key = live.map(s => streamNames(s)[0]).find(n => n) || "";
+            }
+            if (key && live.length) {
+                const e = memory[key] = memory[key] || { aliases: [] };
+                const aliases = e.aliases.slice();
+                for (const s of live) {
+                    for (const n of streamNames(s)) {
+                        if (aliases.indexOf(n) < 0) aliases.push(n);
+                    }
+                }
+                for (const it of grp.w) {
+                    for (const n of windowNames(it.w)) {
+                        if (aliases.indexOf(n) < 0) aliases.push(n);
+                    }
+                }
+                const name = grp.w.length && grp.w[0].w.appName ? grp.w[0].w.appName : streamLabel(live[0]);
+                const icon = streamIcon(live[0]) || e.icon || "";
+                if (e.pending) {
+                    // Set while silent: the new stream gets it
+                    for (const s of live) {
+                        s.stream.volume = e.volume;
+                        s.stream.muted = e.muted;
+                    }
+                    delete e.pending;
+                    changed = true;
+                } else if (e.volume !== live[0].stream.volume || e.muted !== live[0].stream.muted) {
+                    e.volume = live[0].stream.volume;
+                    e.muted = live[0].stream.muted;
+                    changed = true;
+                }
+                if (aliases.length !== e.aliases.length || e.name !== name || e.icon !== icon
+                    || now - (e.seen || 0) > 60000) {
+                    e.aliases = aliases;
+                    e.name = name;
+                    e.icon = icon;
+                    e.seen = now;
+                    changed = true;
+                }
+            }
+            const e = key ? memory[key] : null;
+            result.push({
+                key: key || ("stream:" + live[0].stream.index),
+                label: grp.w.length && grp.w[0].w.appName ? grp.w[0].w.appName
+                     : e && e.name ? e.name : streamLabel(live[0]),
+                icon: grp.w.length && grp.w[0].w.icon ? grp.w[0].w.icon
+                    : live.length && streamIcon(live[0]) ? streamIcon(live[0]) : e && e.icon ? e.icon : "",
+                streams: live.map(s => s.stream)
+            });
+        }
+        if (changed) {
+            saveMemory();
+        }
+        result.sort((a, b) => a.label.localeCompare(b.label));
+        const signature = JSON.stringify(result.map(r => [r.key, r.label, r.streams.map(s => s.index)]));
+        if (signature !== rowsSignature) {
+            rowsSignature = signature;
+            rows = result;
+        }
+    }
+
+    function rememberedVolume(key, revision) {
+        return memory[key] && memory[key].volume !== undefined ? memory[key].volume : PulseAudio.NormalVolume;
+    }
+    function rememberedMuted(key, revision) {
+        return memory[key] ? memory[key].muted === true : false;
+    }
+    function remember(key, change, silent) {
+        if (!key || key.startsWith("stream:")) {
+            return;
+        }
+        const e = memory[key] = memory[key] || { aliases: [] };
+        Object.assign(e, change);
+        if (silent) {
+            e.pending = true;
+        }
+        saveMemory();
+    }
+
+    // One application: all its live streams, or its remembered volume while silent
+    component AppVolume: QtObject {
+        property var streams: []
+        property string key
+        readonly property real volume: streams.length > 0 ? streams[0].volume
+            : flyout.rememberedVolume(key, flyout.memoryRevision)
+        readonly property bool muted: streams.length > 0 ? streams[0].muted
+            : flyout.rememberedMuted(key, flyout.memoryRevision)
+
+        function setAppVolume(v) {
+            for (const s of streams) {
+                s.volume = v;
+            }
+            flyout.remember(key, { volume: v }, streams.length === 0);
+        }
+        function setAppMuted(m) {
+            for (const s of streams) {
+                s.muted = m;
+            }
+            flyout.remember(key, { muted: m }, streams.length === 0);
+        }
+    }
+
+    // Windows, as the taskbar knows them (events only, no polling)
+    TaskManager.TasksModel {
+        id: tasksModel
+        groupMode: TaskManager.TasksModel.GroupDisabled
+        filterByVirtualDesktop: false
+        filterByScreen: false
+        filterByActivity: false
+        filterMinimized: false
+        filterHidden: false
+    }
+    Instantiator {
+        id: windowItems
+        model: tasksModel
+        delegate: QtObject {
+            required property var model
+            readonly property bool isWindow: model.IsWindow === true
+            readonly property string appId: model.AppId || ""
+            readonly property string appName: model.AppName || ""
+            readonly property int pid: model.AppPid || 0
+            readonly property var icon: model.decoration
+            readonly property var launcherUrl: model.LauncherUrlWithoutIcon
+            onAppIdChanged: flyout.scheduleRebuild()
+            onAppNameChanged: flyout.scheduleRebuild()
+            onPidChanged: flyout.scheduleRebuild()
+            onIsWindowChanged: flyout.scheduleRebuild()
+        }
+        onObjectAdded: flyout.scheduleRebuild()
+        onObjectRemoved: flyout.scheduleRebuild()
+    }
+
+    // Streams playing now
+    SinkInputModel {
+        id: streamModel
+    }
+    PulseObjectFilterModel {
+        id: appStreams
+        filters: [ { role: "VirtualStream", value: false } ]
+        sourceModel: streamModel
+    }
+    Instantiator {
+        id: streamItems
+        model: appStreams
+        delegate: QtObject {
+            required property var model
+            readonly property QtObject stream: model.PulseObject
+            readonly property QtObject client: model.Client
+            readonly property string name: model.Name || ""
+            readonly property string iconName: model.IconName || ""
+            readonly property real volume: stream ? stream.volume : 0
+            readonly property bool muted: stream ? stream.muted : false
+            onClientChanged: flyout.scheduleRebuild()
+            onVolumeChanged: flyout.scheduleRebuild()
+            onMutedChanged: flyout.scheduleRebuild()
+        }
+        onObjectAdded: flyout.scheduleRebuild()
+        onObjectRemoved: flyout.scheduleRebuild()
     }
 
     GlobalConfig {
@@ -70,16 +421,6 @@ Item {
         sourceModel: sinkModel
     }
 
-    // Applications playing sound
-    SinkInputModel {
-        id: streamModel
-    }
-    PulseObjectFilterModel {
-        id: appStreams
-        filters: [ { role: "VirtualStream", value: false } ]
-        sourceModel: streamModel
-    }
-
     // Event sounds, Windows 7's "System Sounds" (Plasma's "Notification Sounds")
     StreamRestoreModel {
         id: restoreModel
@@ -93,7 +434,7 @@ Item {
     // The default output, unless it is PulseAudio's placeholder for none
     readonly property QtObject sink: PreferredDevice.sink && PreferredDevice.sink.name !== "auto_null"
         ? PreferredDevice.sink : null
-    readonly property int applicationCount: appStreams.count + systemSounds.count
+    readonly property int applicationCount: rows.length + systemSounds.count
     readonly property real wheelStep: PulseAudio.NormalVolume / 100.0 * volumeConfig.volumeStep
 
     // With one device, its port ("Speakers", "Headphones"), as Windows 7 names
@@ -125,30 +466,6 @@ Item {
             }
         }
         return "audio-speakers";
-    }
-
-    // The stream's icon, else what its client says about the application
-    // (empty: the row shows Windows 7's generic application icon)
-    function streamIcon(model) {
-        if (model.IconName) {
-            return model.IconName;
-        }
-        const props = model.Client ? model.Client.properties : null;
-        if (props) {
-            for (const key of ["application.icon_name", "application.id", "application.process.binary"]) {
-                if (props[key]) {
-                    return String(props[key]).toLowerCase();
-                }
-            }
-        }
-        return "";
-    }
-
-    function streamLabel(model) {
-        if (model.Client && model.Client.name && model.Client.name !== "pipewire-media-session") {
-            return model.Client.name;
-        }
-        return model.Name ? model.Name : i18n("Unknown application");
     }
 
     // Windows 7's list group heading: blue text, then a rule to the edge
@@ -186,7 +503,7 @@ Item {
             fill: parent
             leftMargin: 10
             rightMargin: 6
-            topMargin: 6
+            topMargin: 4
             bottomMargin: 4
         }
         spacing: 0
@@ -198,7 +515,7 @@ Item {
 
         Win7NuxMixerRow {
             Layout.fillWidth: true
-            Layout.topMargin: 4
+            Layout.topMargin: 2
 
             visible: flyout.sink !== null
             pulseObject: flyout.sink
@@ -233,7 +550,7 @@ Item {
 
         Heading {
             Layout.fillWidth: true
-            Layout.topMargin: 8
+            Layout.topMargin: 5
             visible: flyout.applicationCount > 0
             text: i18n("Applications")
         }
@@ -242,7 +559,7 @@ Item {
             id: applications
 
             Layout.fillWidth: true
-            Layout.topMargin: 4
+            Layout.topMargin: 2
             Layout.preferredHeight: Math.min(applicationColumn.implicitHeight, flyout.maximumListHeight)
 
             visible: flyout.applicationCount > 0
@@ -259,7 +576,7 @@ Item {
                 id: applicationColumn
 
                 width: applications.width - (applications.interactive ? 14 : 0)
-                spacing: 2
+                spacing: 1
 
                 // Windows 7's mixer lists System Sounds first
                 Repeater {
@@ -278,14 +595,19 @@ Item {
                 }
 
                 Repeater {
-                    model: appStreams
+                    model: flyout.rows
                     delegate: Win7NuxMixerRow {
-                        required property var model
+                        id: appRow
+                        required property var modelData
 
                         Layout.fillWidth: true
-                        pulseObject: model.PulseObject
-                        label: flyout.streamLabel(model)
-                        iconName: flyout.streamIcon(model)
+                        pulseObject: AppVolume {
+                            streams: appRow.modelData.streams
+                            key: appRow.modelData.key
+                        }
+                        meterObject: modelData.streams.length > 0 ? modelData.streams[0] : null
+                        label: modelData.label
+                        iconName: modelData.icon
                         wheelStep: flyout.wheelStep
                     }
                 }

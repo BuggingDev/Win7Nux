@@ -68,8 +68,11 @@ Gerekenler: CachyOS ya da başka bir Arch tabanlı sistem, KDE Plasma 6.6 veya �
 - **Ses:** Görev çubuğundaki ses simgesine tıklayınca Windows 11'deki gibi her uygulama kendi
   kaydırıcısıyla listelenir. Görünüm Windows 7'nin kaydırıcısı, ses düzeyi göstergesi ve sessiz
   düğmeleridir. Bölüm adları Windows 7'nin Ses Düzeyi Karıştırıcısı'ndaki gibidir: Device,
-  Applications, System Sounds. Mikrofon düğmesi yoktur. Alttaki "Mixer" Windows 7 Ses Düzeyi
-  Karıştırıcısı'nı açar.
+  Applications, System Sounds. Mikrofon düğmesi yoktur. Karıştırıcı bu panelin kendisidir:
+  Windows'taki gibi bir kez ses çalmış her uygulama, şu an sessiz olsa da açık kaldığı sürece
+  listelenir ve kapanınca kaybolur. Her uygulama tek satırdır (sekmeleri, yardımcı süreçleri ve
+  flatpak adı birleşir). Sessiz bir uygulamaya verilen ses düzeyi ve sessiz ayarı bir sonraki sesinde
+  uygulanır.
 - **Küçük ayrıntılar:** cmd görünümlü *Komut İstemi* (`C:\Windows\system32\cmd.exe`), masaüstünde
   Geri Dönüşüm Kutusu, Windows tuşu Başlat menüsünü açar, Başlat menüsünde Oyunlar, Win+Tab = Flip 3D,
   Alt+Tab = Aero küçük resimler, Windows 7 animasyon hızı. Hesabının resmi yoksa Windows 7'deki gibi
@@ -175,7 +178,10 @@ Requirements: CachyOS or another Arch-based system, KDE Plasma 6.6 or newer, x86
 - **Volume:** clicking the volume icon on the taskbar lists every application with its own slider, as
   Windows 11 does, drawn with Windows 7's slider, level meter and mute buttons. The sections are named
   as in Windows 7's Volume Mixer: Device, Applications, System Sounds. There are no microphone
-  controls. "Mixer" at the bottom opens the Windows 7 Volume Mixer.
+  controls. The flyout is the mixer: as in Windows, an application that has played sound once stays
+  listed while it is open, silent or not, and goes when it quits. Each application is one row (its
+  tabs, helper processes and flatpak name are merged). A volume or mute set while an application is
+  silent applies to its next sound.
 - **Details:** a cmd-style *Command Prompt* (`C:\Windows\system32\cmd.exe`), the Recycle Bin on the
   desktop, the Windows key opens the Start menu, Games in the Start menu, Win+Tab = Flip 3D,
   Alt+Tab = Aero thumbnails, Windows 7 animation speed. If your account has no picture it gets one, as
@@ -257,8 +263,12 @@ programs out, as Windows 7 does. Each run patches the upstream files again, so a
 replaces the old one, and a patch that no longer fits is skipped and logged.
 
 The volume flyout is Win7Nux's own (`config/volume`), put into AeroThemePlasma's Sound Mixer applet in
-place of its flyout. It uses the applet's Windows 7 artwork and plasma-pa, and keeps the applet's
-"Mixer" link. The Volume Mixer window loses its microphone column, as Windows 7's has none. If a new
+place of its flyout. It uses the applet's Windows 7 artwork, plasma-pa and Plasma's task manager
+model. PipeWire keeps a stream only while it plays and pipewire-pulse lists only the event sounds as
+remembered, so the flyout remembers each application it has seen play (names, icon, volume, mute) in
+`~/.config/win7nux-volumerc` and lists it while the task manager shows a window of it. The system
+tray, patched in its staging copy, draws no "Mixer" link and no pin under this flyout. The Volume
+Mixer window loses its microphone column, as Windows 7's has none. If a new
 AeroThemePlasma changes the applet so that the patch no longer fits, its own flyout stays and the
 build log says so.
 

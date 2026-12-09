@@ -31,6 +31,7 @@ do_files() {
     chmod -R u=rwX,go=rX "$W7N_PREFIX/config"
     git -C "$repo" rev-parse --short HEAD >"$W7N_PREFIX/VERSION" 2>/dev/null || echo local >"$W7N_PREFIX/VERSION"
     install -m 755 "$repo/bin/win7nux" /usr/local/bin/win7nux
+    install -m 755 "$repo/config/win7nux-app" /usr/local/bin/win7nux-app
 
     install -d -m 755 /etc/pacman.d/hooks
     install -m 644 "$repo/system/10-win7nux-guard.hook" "$repo/system/80-win7nux-hidden-apps.hook" \

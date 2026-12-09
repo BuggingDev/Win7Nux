@@ -1,0 +1,64 @@
+#!/bin/bash
+# Start menu application commands (SevenStart's right-click menu, 30-app-menu.patch)
+#   win7nux-app runas     APP   run the application as root through pkexec
+#   win7nux-app location  APP   open the folder of its .desktop file in Explorer
+#   win7nux-app uninstall APP   open Programs and Features at the package that owns it
+# APP is a .desktop file path, a file:// URL or a desktop id (firefox.desktop,
+# applications:firefox.desktop).
+set -u
+
+die() { echo "win7nux-app: $*" >&2; exit 1; }
+
+resolve() { # app -> .desktop path
+    local a=$1 d id
+    a=${a#file://}
+    a=${a#applications:}
+    case $a in /*) [ -f "$a" ] && { echo "$a"; return 0; }; return 1 ;; esac
+    case $a in *.desktop) ;; *) a=$a.desktop ;; esac
+    for d in "${XDG_DATA_HOME:-$HOME/.local/share}" $(echo "${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" | tr ':' ' '); do
+        id=$a
+        # kde-foo.desktop may live in applications/kde/foo.desktop
+        while :; do
+            [ -f "$d/applications/$id" ] && { echo "$d/applications/$id"; return 0; }
+            case $id in *-*) id=${id/-//} ;; *) break ;; esac
+        done
+    done
+    return 1
+}
+
+# Exec= of the [Desktop Entry] group, field codes removed
+exec_line() {
+    awk '/^\[/{g=($0=="[Desktop Entry]")} g&&/^Exec=/{sub(/^Exec=/,""); print; exit}' "$1" |
+        sed -E 's/(^|[[:space:]])"?%[fFuUdDnNickvm]"?([[:space:]]|$)/\1\2/g; s/%[fFuUdDnNickvm]//g; s/%%/%/g; s/[[:space:]]+$//'
+}
+
+cmd=${1:-}; app=${2:-}
+[ -n "$cmd" ] && [ -n "$app" ] || die "usage: win7nux-app runas|location|uninstall APP"
+file=$(resolve "$app") || die "no such application: $app"
+
+case $cmd in
+runas)
+    line=$(exec_line "$file")
+    [ -n "$line" ] || die "no Exec line in $file"
+    envs=()
+    for v in WAYLAND_DISPLAY DISPLAY XDG_RUNTIME_DIR XAUTHORITY; do
+        [ -n "${!v:-}" ] && envs+=("$v=${!v}")
+    done
+    # Exec quoting is close enough to the shell's
+    setsid -f pkexec env "${envs[@]}" sh -c "$line" >/dev/null 2>&1 </dev/null
+    ;;
+location)
+    if command -v explorer >/dev/null; then
+        setsid -f explorer --select "$file" >/dev/null 2>&1 </dev/null
+    else
+        setsid -f xdg-open "$(dirname "$file")" >/dev/null 2>&1 </dev/null
+    fi
+    ;;
+uninstall)
+    url="controlpanel:///Programs/Programs and Features"
+    pkg=$(pacman -Qoq "$(readlink -f "$file")" 2>/dev/null | head -1)
+    [ -n "$pkg" ] && url="$url?select=$pkg"
+    setsid -f explorer "$url" >/dev/null 2>&1 </dev/null
+    ;;
+*) die "unknown command: $cmd" ;;
+esac

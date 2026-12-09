@@ -87,6 +87,9 @@ Gerekenler: CachyOS ya da başka bir Arch tabanlı sistem, KDE Plasma 6.6 veya �
 - **Çalıştır:** Explorer'ın `explorer --run` kutusu Başlat düğmesinin üstünde açılır. Yazılan
   programı, klasörü, dosyayı ya da web adresini açar; `cmd`, `control`, `taskmgr` ve `notepad` kısa
   adlarını tanır ve geçmişi hatırlar.
+- **Başlat menüsünde sağ tık:** bir programa sağ tıklayınca Windows 7 menüsü çıkar: Başlat Menüsüne
+  Sabitle, Yönetici olarak çalıştır (pkexec), Dosya konumunu aç, Görev Çubuğuna Sabitle, Kaldır
+  (Programlar ve Özellikler). Kalıcı listede, son programlarda, Tüm Programlar'da ve aramada aynıdır.
 - **Küçük ayrıntılar:** cmd görünümlü *Komut İstemi* (`C:\Windows\system32\cmd.exe`), masaüstünde
   Geri Dönüşüm Kutusu, Windows tuşu Başlat menüsünü açar, Başlat menüsünde Oyunlar, Win+Tab = Flip 3D,
   Alt+Tab = Aero küçük resimler, Windows 7 animasyon hızı. Hesabının resmi yoksa Windows 7'deki gibi
@@ -210,6 +213,9 @@ Requirements: CachyOS or another Arch-based system, KDE Plasma 6.6 or newer, x86
 - **Run:** Explorer's `explorer --run` box opens above the Start button. It opens the program, folder,
   file or web address typed in, knows the short names `cmd`, `control`, `taskmgr` and `notepad`, and
   keeps a history.
+- **Start menu right-click:** right-clicking a program shows the Windows 7 menu: Pin to Start Menu,
+  Run as administrator (pkexec), Open file location, Pin to Taskbar, Uninstall (Programs and
+  Features). The same in the pinned list, recent programs, All Programs and search.
 - **Details:** a cmd-style *Command Prompt* (`C:\Windows\system32\cmd.exe`), the Recycle Bin on the
   desktop, the Windows key opens the Start menu, Games in the Start menu, Win+Tab = Flip 3D,
   Alt+Tab = Aero thumbnails, Windows 7 animation speed. If your account has no picture it gets one, as

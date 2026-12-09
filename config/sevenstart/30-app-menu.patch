@@ -1,0 +1,152 @@
+--- a/contents/ui/GenericItem.qml
++++ b/contents/ui/GenericItem.qml
+@@ -28,6 +28,7 @@
+ import QtQuick.Controls 2.15
+ 
+ import "code/tools.js" as Tools
++import "code/appmenu.js" as AppMenu
+ 
+ Item {
+   id: allItem
+@@ -59,6 +60,7 @@
+   }
+ 
+   onAboutToShowActionMenu: actionMenu => {
++    if (AppMenu.fill(actionMenu, model, kicker.globalFavorites, kicker, cmd => menu_executable.exec(cmd))) return;
+     var actionList = allItem.hasActionList ? model.actionList : [];
+     if(model.favoriteId) { // If we have a launchable application, try allowing the user to pin it
+       // Find seventasks instance, if available
+--- a/contents/ui/KickoffItem.qml
++++ b/contents/ui/KickoffItem.qml
+@@ -31,6 +31,7 @@
+ import org.kde.ksvg as KSvg
+ 
+ import "code/tools.js" as Tools
++import "code/appmenu.js" as AppMenu
+ 
+ Item {
+     id: listItem
+@@ -71,6 +72,7 @@
+     readonly property bool isNew: model?.isNewlyInstalled ?? false
+ 
+     onAboutToShowActionMenu: (actionMenu) => { // Loads context menu items here
++        if (AppMenu.fill(actionMenu, model, kicker.globalFavorites, kicker, cmd => menu_executable.exec(cmd))) return;
+         var actionList = hasActionList ? model.actionList : [];
+         if(model.favoriteId) { // If we have a launchable application, try allowing the user to pin it
+             // Find seventasks instance, if available
+--- a/contents/ui/KickoffItemChild.qml
++++ b/contents/ui/KickoffItemChild.qml
+@@ -31,6 +31,7 @@
+ import org.kde.ksvg as KSvg
+ 
+ import "code/tools.js" as Tools
++import "code/appmenu.js" as AppMenu
+ 
+ Item {
+     id: listItem
+@@ -70,6 +71,7 @@
+     property var parentLayout
+ 
+     onAboutToShowActionMenu: (actionMenu) => { // Loads context menu items here
++        if (AppMenu.fill(actionMenu, model, kicker.globalFavorites, kicker, cmd => menu_executable.exec(cmd))) return;
+         var actionList = hasActionList ? model.actionList : [];
+         if(model.favoriteId) { // If we have a launchable application, try allowing the user to pin it
+             // Find seventasks instance, if available
+--- a/contents/ui/code/appmenu.js
++++ b/contents/ui/code/appmenu.js
+@@ -0,0 +1,95 @@
++// Win7Nux: the Windows 7 right-click menu of an application in the Start menu
++// (pinned list, recent programs, All Programs, search results). Only these:
++//   Pin to/Unpin from Start Menu | Run as administrator, Open file location |
++//   Pin to/Unpin from Taskbar, Uninstall
++// The rest of Kicker's actions (desktop actions, recent files, Add to Desktop,
++// Edit Application, Hide...) are left out on purpose.
++.pragma library
++
++function t(en, tr) {
++    return Qt.locale().name.substr(0, 2) === "tr" ? tr : en;
++}
++
++function quote(s) {
++    return "'" + String(s).replace(/'/g, "'\\''") + "'";
++}
++
++// The application's .desktop file (path) or desktop id, "" if it is no application
++function appRef(model) {
++    var url = model.url ? String(model.url) : "";
++    if (url.indexOf("file://") === 0 && /\.desktop$/.test(url))
++        return decodeURIComponent(url.substr(7));
++    var id = model.favoriteId ? String(model.favoriteId) : "";
++    if (/\.desktop$/.test(id))
++        return id;
++    if (/^applications:.*\.desktop$/.test(url))
++        return url;
++    return "";
++}
++
++// Fills actionMenu and returns true for an application, false otherwise
++// (then the caller keeps SevenStart's own menu)
++function fill(actionMenu, model, favoritesModel, kicker, exec) {
++    var ref = appRef(model);
++    if (!ref)
++        return false;
++    var id = String(model.favoriteId || ref).replace(/^.*\//, "").replace(/^applications:/, "");
++    var list = [];
++
++    if (favoritesModel && model.favoriteId) {
++        var fav = favoritesModel.isFavorite(model.favoriteId);
++        list.push({
++            text: fav ? t("Unpin from Start Menu", "Başlat Menüsünden Kaldır")
++                      : t("Pin to Start Menu", "Başlat Menüsüne Sabitle"),
++            actionId: fav ? "_kicker_favorite_remove" : "_kicker_favorite_add",
++            actionArgument: { favoriteModel: favoritesModel, favoriteId: model.favoriteId }
++        });
++        list.push({ type: "separator" });
++    }
++
++    list.push({
++        text: t("Run as administrator", "Yönetici olarak çalıştır"),
++        icon: "security-high",
++        action: function() { exec("win7nux-app runas " + quote(ref)); }
++    });
++    list.push({
++        text: t("Open file location", "Dosya konumunu aç"),
++        action: function() { exec("win7nux-app location " + quote(ref)); }
++    });
++    list.push({ type: "separator" });
++
++    // Taskbar: Kicker's own "Pin to Task Manager" when it offers it (only while
++    // the launcher is not pinned), SevenTasks for the state and for unpinning
++    var kickerPin = false;
++    var actions = ("actionList" in model && model.hasActionList) ? model.actionList : [];
++    for (var i = 0; actions && i < actions.length; ++i) {
++        if (actions[i].actionId === "addToTaskManager")
++            kickerPin = true;
++    }
++    var panel = kicker ? kicker.parent : null;
++    while (panel && typeof panel.sevenTasksReference === "undefined")
++        panel = panel.parent;
++    var tasks = (panel && panel.sevenTasksReference) ? panel.sevenTasksReference.applet : null;
++    var entry = "applications:" + id;
++    if (tasks && tasks.findTask(entry) !== -1) {
++        list.push({
++            text: t("Unpin from Taskbar", "Görev Çubuğundan Kaldır"),
++            action: function() { tasks.unpinTask(entry); }
++        });
++    } else if (kickerPin) {
++        list.push({ text: t("Pin to Taskbar", "Görev Çubuğuna Sabitle"), actionId: "addToTaskManager" });
++    } else if (tasks) {
++        list.push({
++            text: t("Pin to Taskbar", "Görev Çubuğuna Sabitle"),
++            action: function() { tasks.pinTask(entry); }
++        });
++    }
++
++    list.push({
++        text: t("Uninstall", "Kaldır"),
++        action: function() { exec("win7nux-app uninstall " + quote(ref)); }
++    });
++
++    actionMenu.actionList = list;
++    return true;
++}

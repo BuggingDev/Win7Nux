@@ -241,7 +241,7 @@ root_part() {
     done
     f=/usr/share/icons/default/index.theme
     if grep -qs '^Inherits=aero-drop' "$f" && ! pacman -Qo "$f" >/dev/null 2>&1; then rm -f "$f"; fi
-    rm -f /usr/local/bin/win7nux
+    rm -f /usr/local/bin/win7nux /usr/local/bin/win7nux-app
     rm -rf "${W7N_STATE:?}" "${W7N_LOG_DIR:?}" "${W7N_PREFIX:?}"
 }
 

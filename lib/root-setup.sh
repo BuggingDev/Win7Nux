@@ -50,6 +50,11 @@ do_files() {
     install -m 644 "$repo/config/win7nux-run.desktop" "$repo/config/win7nux-system.desktop" \
         "$repo/config/win7nux-search.desktop" /usr/local/share/applications/
     install -m 644 "$repo/config/cmd-bashrc" /usr/local/share/win7nux/cmd-bashrc
+    # Win+Shift: the Command Prompt in the folder that has the focus (lib/shortcuts.sh);
+    # a launcher of kglobalaccel's own folder, so it is in no menu
+    install -m 755 "$repo/config/win7nux-cmd-here" /usr/local/bin/win7nux-cmd-here
+    install -d -m 755 /usr/local/share/kglobalaccel
+    install -m 644 "$repo/config/win7nux-cmd-here.desktop" /usr/local/share/kglobalaccel/
     install -m 644 "$repo/config/win7nux-firstlogin.desktop" /etc/xdg/autostart/
     install_keys_script "$repo"
     install_gadgets "$repo"

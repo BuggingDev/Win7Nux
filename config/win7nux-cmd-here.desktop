@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Open Command Prompt Here
+Name[tr]=Komut İstemini burada aç
+Comment=Win+Shift: the Command Prompt in the folder that has the focus in Explorer
+Comment[tr]=Win+Shift: Explorer'da odaktaki klasörde Komut İstemi
+Exec=win7nux-cmd-here
+Icon=utilities-terminal
+Terminal=false
+StartupNotify=true
+X-KDE-Shortcuts=Meta+Shift

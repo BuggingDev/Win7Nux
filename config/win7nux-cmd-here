@@ -1,0 +1,66 @@
+#!/bin/bash
+# win7nux-cmd-here: Win+Shift (lib/shortcuts.sh) opens the Command Prompt in
+# the folder that has the focus: in Explorer the selected folder, the folder
+# of the selected file, or else the folder the window shows; anywhere else the
+# home folder. Explorer tells over D-Bus (ActiveFolder) while one of its
+# windows has the focus; an Explorer that is not running is never started.
+# The Command Prompt is the menu's own (command-prompt.desktop or
+# win7nux-cmd.desktop, a Konsole command), started in that folder.
+set -u
+cmd=()
+# Without Python, which reads the answers, it opens in the home folder
+if command -v python3 >/dev/null 2>&1; then
+    mapfile -d '' -t cmd < <(
+        busctl --user --json=short --timeout=1 call --auto-start=no \
+            io.github.actuallyaridan.LinuxExplorer /io/github/actuallyaridan/LinuxExplorer \
+            io.github.actuallyaridan.LinuxExplorer ActiveFolder 2>/dev/null |
+        python3 -I -c '
+import json, os, shlex, sys
+
+def focused_folder():
+    try:
+        answer = json.loads(sys.stdin.read() or "{}")["data"][0]
+        folder = answer.get("folder", {}).get("data", "")
+        selected = answer.get("selected", {}).get("data", [])
+    except (ValueError, LookupError, TypeError, AttributeError):
+        return None
+    # A selected folder is gone into; a selected file gives its own folder
+    if selected and isinstance(selected[0], str):
+        first = selected[0]
+        folder = first if os.path.isdir(first) else os.path.dirname(first)
+    return folder if isinstance(folder, str) and os.path.isdir(folder) else None
+
+def command_prompt():
+    # The menu entry the user has, theirs first
+    home = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    dirs = [home] + (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")
+    for d in dirs:
+        for name in ("command-prompt.desktop", "win7nux-cmd.desktop"):
+            try:
+                with open(os.path.join(d, "applications", name), encoding="utf-8") as f:
+                    lines = f.read().splitlines()
+            except OSError:
+                continue
+            group = None
+            for line in lines:
+                if line.startswith("["):
+                    group = line.strip()
+                elif group == "[Desktop Entry]" and line.startswith("Exec="):
+                    try:
+                        argv = [w for w in shlex.split(line[5:]) if not (len(w) == 2 and w[0] == "%")]
+                    except ValueError:
+                        break
+                    # --workdir is Konsole'"'"'s: only a Konsole command is used
+                    if argv and os.path.basename(argv[0]) == "konsole":
+                        return argv
+                    break
+    return ["konsole", "--hide-tabbar", "--hide-menubar", "--hide-toolbars", "--profile", "CommandPrompt"]
+
+argv = command_prompt() + ["--workdir", focused_folder() or os.path.expanduser("~")]
+sys.stdout.write("".join(a + "\0" for a in argv))
+')
+fi
+if [ "${#cmd[@]}" -gt 0 ]; then
+    exec "${cmd[@]}"
+fi
+exec konsole --hide-tabbar --hide-menubar --hide-toolbars --profile CommandPrompt --workdir "$HOME"

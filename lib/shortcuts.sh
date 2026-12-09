@@ -54,6 +54,11 @@ W7N_SHORTCUTS=(
     "services/kcm_access.desktop|_launch|Meta+U|Accessibility"
     # Win+F: search; the Start menu with its search box, as the Win key alone opens it
     "services/win7nux-search.desktop|_launch|Meta+F|Search"
+    # Win+Shift: the Command Prompt in the folder that has the focus in Explorer
+    # (win7nux-cmd-here). It fires when both are let go with no key between, so
+    # Win+Shift+Up and the like stay as they are, and the Win key alone still
+    # opens the Start menu.
+    "services/win7nux-cmd-here.desktop|_launch|Meta+Shift|Open Command Prompt Here"
 )
 # Win+E: Explorer on Computer, only with Explorer installed (Dolphin's Meta+E goes)
 if [ -x /usr/local/bin/explorer ]; then
@@ -121,10 +126,19 @@ w7n_shortcuts_file() {
 w7n_shortcuts_live() {
     busctl --user status org.kde.kglobalaccel >/dev/null 2>&1 || return 0
     local pass e comp action keys name k code args ok
+    local kga=(busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel)
     for pass in free set; do
         for e in "${W7N_SHORTCUTS[@]}"; do
             IFS='|' read -r comp action keys name <<<"$e"
             if [ "$keys" = none ]; then [ "$pass" = free ] || continue; else [ "$pass" = set ] || continue; fi
+            # A launcher kglobalaccel has not read yet, one installed during
+            # this session, is made known as System Settings adds one: an
+            # action registered and dropped again makes it read the file
+            if [ "${comp%%/*}" = services ] && [ "$keys" != none ] &&
+                ! "${kga[@]}" getComponent s "${comp#services/}" >/dev/null 2>&1; then
+                "${kga[@]}" doRegister as 4 "${comp#services/}" "" "" "" >/dev/null 2>&1
+                "${kga[@]}" unRegister as 4 "${comp#services/}" "" "" "" >/dev/null 2>&1
+            fi
             comp=${comp#services/}
             args=()
             ok=1
@@ -135,8 +149,7 @@ w7n_shortcuts_live() {
                 done < <(printf '%b\n' "$keys" | tr '\t' '\n')
             fi
             [ "$ok" = 1 ] || continue   # a key this table cannot encode (e.g. Display): file only
-            busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel \
-                setForeignShortcutKeys 'asa(ai)' 4 "$comp" "$action" "$comp" "$name" \
+            "${kga[@]}" setForeignShortcutKeys 'asa(ai)' 4 "$comp" "$action" "$comp" "$name" \
                 $((${#args[@]} / 5)) "${args[@]}" >/dev/null 2>&1
         done
     done

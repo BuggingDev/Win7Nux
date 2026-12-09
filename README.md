@@ -102,7 +102,9 @@ Gerekenler: CachyOS ya da başka bir Arch tabanlı sistem, KDE Plasma 6.6 veya �
   Win+Home (Aero Shake) etkin pencere dışındakileri küçültür. Win+Space masaüstüne bakar; KWin tuşun
   bırakıldığını görmediği için tekrar basınca biter. Win+E Bilgisayar, Win+R Çalıştır, Win+F Başlat
   menüsünde arama, Win+Pause Sistem, Win+U erişilebilirlik ayarları, Win+P ekran seçimi, Win+Esc
-  büyüteçten çıkar. Hepsi `lib/shortcuts.sh` dosyasındaki tek tablodadır.
+  büyüteçten çıkar. Win+Shift (ikisi birlikte basılıp bırakılınca) Komut İstemi'ni açar: Explorer
+  odaktaysa seçili klasörde, seçili dosyanın klasöründe ya da pencerenin gösterdiği klasörde, yoksa
+  ev klasöründe. Hepsi `lib/shortcuts.sh` dosyasındaki tek tablodadır.
 - **Çalıştır:** Explorer'ın `explorer --run` kutusu Başlat düğmesinin üstünde açılır. Yazılan
   programı, klasörü, dosyayı ya da web adresini açar; `cmd`, `control`, `taskmgr` ve `notepad` kısa
   adlarını tanır ve geçmişi hatırlar.
@@ -248,7 +250,9 @@ Requirements: CachyOS or another Arch-based system, KDE Plasma 6.6 or newer, x86
   Shake) minimizes all but the active window. Win+Space peeks at the desktop; KWin does not see the
   key being released, so pressing it again ends the peek. Win+E Computer, Win+R Run, Win+F Start menu
   search, Win+Pause System, Win+U accessibility settings, Win+P display switching, Win+Esc leaves the
-  magnifier. They are all in one table in `lib/shortcuts.sh`.
+  magnifier. Win+Shift (both pressed and let go) opens the Command Prompt: with Explorer focused, in the
+  selected folder, the selected file's folder or the folder the window shows; otherwise in the home
+  folder. They are all in one table in `lib/shortcuts.sh`.
 - **Run:** Explorer's `explorer --run` box opens above the Start button. It opens the program, folder,
   file or web address typed in, knows the short names `cmd`, `control`, `taskmgr` and `notepad`, and
   keeps a history.

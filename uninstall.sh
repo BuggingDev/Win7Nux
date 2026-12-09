@@ -255,6 +255,8 @@ root_part() {
     rm -f /usr/local/share/konsole/CommandPrompt.profile /usr/local/share/konsole/CommandPrompt.colorscheme \
         /usr/local/share/konsole/CommandPrompt.colors
     rm -f /usr/local/share/applications/win7nux-cmd.desktop /etc/xdg/autostart/win7nux-firstlogin.desktop
+    rm -f /usr/local/bin/win7nux-cmd-here /usr/local/share/kglobalaccel/win7nux-cmd-here.desktop
+    rmdir /usr/local/share/kglobalaccel 2>/dev/null || true
     rm -f /usr/local/share/applications/win7nux-run.desktop /usr/local/share/applications/win7nux-system.desktop \
         /usr/local/share/applications/win7nux-search.desktop
     # the KWin script with the Windows 7 window shortcuts (root-setup.sh files)

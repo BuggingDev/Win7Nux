@@ -222,6 +222,8 @@ root_part() {
     rm -f /usr/local/share/konsole/CommandPrompt.profile /usr/local/share/konsole/CommandPrompt.colorscheme \
         /usr/local/share/konsole/CommandPrompt.colors
     rm -f /usr/local/share/applications/win7nux-cmd.desktop /etc/xdg/autostart/win7nux-firstlogin.desktop
+    # the desktop gadgets (root-setup.sh files)
+    rm -rf /usr/local/share/plasma/plasmoids/org.win7nux.gadget.*
     # the hidden copies of developer tools' menu entries (root-setup.sh apps)
     for f in /usr/local/share/applications/*.desktop; do
         if [ -f "$f" ] && grep -qx 'X-Win7Nux-Hidden=true' "$f"; then rm -f "$f"; fi

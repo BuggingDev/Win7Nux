@@ -1,0 +1,17 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [ { "Name": "Win7Nux" } ],
+        "Category": "Date and Time",
+        "Description": "An analog clock in the style of a Windows 7 desktop gadget",
+        "Description[tr]": "Windows 7 masaüstü aracı tarzında analog saat",
+        "Icon": "preferences-system-time",
+        "Id": "org.win7nux.gadget.clock",
+        "License": "MIT",
+        "Name": "Clock",
+        "Name[tr]": "Saat",
+        "Version": "1.0",
+        "Website": "https://github.com/BuggingDev/Win7Nux"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

@@ -73,6 +73,10 @@ Gerekenler: CachyOS ya da başka bir Arch tabanlı sistem, KDE Plasma 6.6 veya �
   listelenir ve kapanınca kaybolur. Her uygulama tek satırdır (sekmeleri, yardımcı süreçleri ve
   flatpak adı birleşir). Sessiz bir uygulamaya verilen ses düzeyi ve sessiz ayarı bir sonraki sesinde
   uygulanır.
+- **Masaüstü araçları:** Windows 7 tarzı Saat, Takvim ve CPU Ölçer (Plasma pencere öğeleri,
+  çizimleri Win7Nux'un). Üzerine gelince sağda kapat, boyut, seçenekler ve taşıma tutamacı çıkar;
+  sağ tık menüsünde Taşı, Boyut, Opaklık ve Aracı kapat vardır. Masaüstünde sağ tık >
+  pencere öğesi ekle ile eklenir.
 - **Küçük ayrıntılar:** cmd görünümlü *Komut İstemi* (`C:\Windows\system32\cmd.exe`), masaüstünde
   Geri Dönüşüm Kutusu, Windows tuşu Başlat menüsünü açar, Başlat menüsünde Oyunlar, Win+Tab = Flip 3D,
   Alt+Tab = Aero küçük resimler, Windows 7 animasyon hızı. Hesabının resmi yoksa Windows 7'deki gibi
@@ -182,6 +186,10 @@ Requirements: CachyOS or another Arch-based system, KDE Plasma 6.6 or newer, x86
   listed while it is open, silent or not, and goes when it quits. Each application is one row (its
   tabs, helper processes and flatpak name are merged). A volume or mute set while an application is
   silent applies to its next sound.
+- **Desktop gadgets:** Windows 7 style Clock, Calendar and CPU Meter (Plasma widgets with Win7Nux's
+  own artwork). On hover a strip at the right edge offers close, size, options and a drag grip; the
+  right-click menu has Move, Size, Opacity and Close gadget. Add them from the desktop's widget
+  gallery.
 - **Details:** a cmd-style *Command Prompt* (`C:\Windows\system32\cmd.exe`), the Recycle Bin on the
   desktop, the Windows key opens the Start menu, Games in the Start menu, Win+Tab = Flip 3D,
   Alt+Tab = Aero thumbnails, Windows 7 animation speed. If your account has no picture it gets one, as

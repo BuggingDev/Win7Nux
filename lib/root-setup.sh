@@ -46,8 +46,27 @@ do_files() {
     install -m 644 "$repo/config/win7nux-cmd.desktop" /usr/local/share/applications/
     install -m 644 "$repo/config/cmd-bashrc" /usr/local/share/win7nux/cmd-bashrc
     install -m 644 "$repo/config/win7nux-firstlogin.desktop" /etc/xdg/autostart/
+    install_gadgets "$repo"
 
     echo "$user" >"$ST/user"
+}
+
+# Windows 7 style desktop gadgets (config/gadgets): Plasma widgets in
+# /usr/local/share/plasma/plasmoids, which Plasma finds through
+# XDG_DATA_DIRS. Every gadget gets its own copy of the shared frame
+# (hover strip, menu, moving) in contents/ui/gadget/.
+install_gadgets() { # repo
+    local src=$1/config/gadgets dest=/usr/local/share/plasma/plasmoids g id
+    [ -d "$src" ] || return 0
+    install -d -m 755 "$dest"
+    for g in "$src"/org.win7nux.gadget.*/; do
+        id=$(basename "$g")
+        rm -rf "${dest:?}/$id"
+        cp -R "$g" "$dest/$id"
+        install -d -m 755 "$dest/$id/contents/ui/gadget"
+        install -m 644 "$src"/shared/*.qml "$dest/$id/contents/ui/gadget/"
+        chmod -R u=rwX,go=rX "$dest/$id"
+    done
 }
 
 # ------------------------------------------------------------------ gtk

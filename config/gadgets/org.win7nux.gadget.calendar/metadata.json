@@ -1,0 +1,17 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [ { "Name": "Win7Nux" } ],
+        "Category": "Date and Time",
+        "Description": "Today's date as a page, or the whole month, in the style of a Windows 7 desktop gadget",
+        "Description[tr]": "Bugünün tarihi sayfa olarak ya da tüm ay, Windows 7 masaüstü aracı tarzında",
+        "Icon": "view-calendar",
+        "Id": "org.win7nux.gadget.calendar",
+        "License": "MIT",
+        "Name": "Calendar",
+        "Name[tr]": "Takvim",
+        "Version": "1.0",
+        "Website": "https://github.com/BuggingDev/Win7Nux"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

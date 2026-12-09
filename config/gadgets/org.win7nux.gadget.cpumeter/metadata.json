@@ -1,0 +1,17 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [ { "Name": "Win7Nux" } ],
+        "Category": "System Information",
+        "Description": "Processor and memory use on two dials, in the style of a Windows 7 desktop gadget",
+        "Description[tr]": "İşlemci ve bellek kullanımı iki göstergede, Windows 7 masaüstü aracı tarzında",
+        "Icon": "utilities-system-monitor",
+        "Id": "org.win7nux.gadget.cpumeter",
+        "License": "MIT",
+        "Name": "CPU Meter",
+        "Name[tr]": "CPU Ölçer",
+        "Version": "1.0",
+        "Website": "https://github.com/BuggingDev/Win7Nux"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

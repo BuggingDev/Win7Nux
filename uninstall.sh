@@ -21,6 +21,11 @@ main() {
     msg "$(t 'Removing Win7Nux' 'Win7Nux kaldırılıyor')"
     sudo -v || die sudo
 
+    # Waterfox: Geckium + Aero UserChrome out of every profile lib/waterfox.sh put
+    # them in (first, so a running Waterfox stops the uninstall before anything is changed)
+    bash "$lib/waterfox.sh" --uninstall ||
+        die "$(t 'close Waterfox, then run the uninstall again' 'Waterfox'"'"'u kapat, sonra kaldırmayı yeniden çalıştır')"
+
     # ------------------------------------------------ user settings back
     local cfg=${XDG_CONFIG_HOME:-$HOME/.config}
     local sdir=${XDG_STATE_HOME:-$HOME/.local/state}/win7nux
@@ -50,6 +55,17 @@ main() {
             kwriteconfig6 "${mime[@]}" --delete
         fi
     fi
+    # Web links open in the browser that opened them before Win7Nux (apply-user.sh;
+    # BrowserApplication comes back with kdeglobals)
+    local m
+    if [ -f "$sdir/browser.prev" ]; then
+        while IFS='=' read -r m prev; do
+            [ -n "$m" ] || continue
+            mime=(--file mimeapps.list --group "Default Applications" --key "$m")
+            [ "$(kreadconfig6 "${mime[@]}" 2>/dev/null)" = waterfox.desktop ] || continue
+            if [ -n "$prev" ]; then kwriteconfig6 "${mime[@]}" -- "$prev"; else kwriteconfig6 "${mime[@]}" --delete; fi
+        done <"$sdir/browser.prev"
+    fi
     for f in "$HOME/.local/share/icons/default/index.theme" "$HOME/.icons/default/index.theme"; do
         grep -qs '^Inherits=aero-drop' "$f" && rm -f "$f" && rmdir "${f%/index.theme}" 2>/dev/null
     done
@@ -61,6 +77,10 @@ main() {
     echo
     msg "$(t 'Win7Nux removed. Reboot to finish.' 'Win7Nux kaldırıldı. Bitirmek için yeniden başlat.')"
     info "$(t 'Windows fonts were kept in /usr/local/share/fonts/win7nux.' 'Windows yazı tipleri /usr/local/share/fonts/win7nux içinde bırakıldı.')"
+    if pacman -Q waterfox-bin >/dev/null 2>&1; then
+        info "$(t 'Waterfox stays installed, with your data (to remove it: sudo pacman -Rns waterfox-bin).' \
+            'Waterfox verilerinle birlikte kurulu kalır (kaldırmak için: sudo pacman -Rns waterfox-bin).')"
+    fi
 }
 
 # sddm_restore GROUP KEY VALUE [fallback]: in every SDDM file under /etc that
@@ -107,6 +127,19 @@ reinstall_pkgs() {
         fi
         warn "$(t "could not reinstall $p; run: sudo pacman -Syu" "$p yeniden kurulamadı; şunu çalıştır: sudo pacman -Syu")"
     done
+}
+
+# Geckium's loader (root-setup.sh waterfox): remove the files Win7Nux put into
+# Waterfox's folder and put back the ones that were there before
+waterfox_loader_undo() {
+    local st=$W7N_STATE/waterfox-loader fx=$WATERFOX_DIR f
+    [ -f "$st/installed" ] || return 0
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        rm -f "${fx:?}/$f"
+        if [ -f "$st/backup/$f" ]; then install -D -m 644 "$st/backup/$f" "$fx/$f"; fi
+    done <"$st/installed"
+    rm -rf "$st"
 }
 
 root_part() {
@@ -233,12 +266,7 @@ root_part() {
         if [ -f "$f" ] && grep -qx 'X-Win7Nux-Hidden=true' "$f"; then rm -f "$f"; fi
     done
     rm -f /etc/fonts/conf.d/50-win7nux-segoe-fallback.conf
-    # Firefox defaults (root-setup.sh firefox); the folders only if no package owns them
-    rm -f /usr/lib/firefox/browser/defaults/preferences/win7nux.js
-    for f in /usr/lib/firefox/browser/defaults/preferences /usr/lib/firefox/browser/defaults \
-        /usr/lib/firefox/browser /usr/lib/firefox; do
-        pacman -Qo "$f" >/dev/null 2>&1 || rmdir "$f" 2>/dev/null || true
-    done
+    waterfox_loader_undo
     f=/usr/share/icons/default/index.theme
     if grep -qs '^Inherits=aero-drop' "$f" && ! pacman -Qo "$f" >/dev/null 2>&1; then rm -f "$f"; fi
     rm -f /usr/local/bin/win7nux /usr/local/bin/win7nux-app

@@ -48,9 +48,21 @@ Gerekenler: CachyOS ya da başka bir Arch tabanlı sistem, KDE Plasma 6.6 veya �
   Microsoft'un Windows 11 deneme kalıbından alınır (AUR `ttf-ms-win11-auto`). Bu depoda hiçbir
   Microsoft dosyası yoktur.
 - **GTK uygulamaları:** Windows 7 teması ([Windows-7-Better](https://gitgud.io/Gamer95875/Windows-7-Better)).
-- **Firefox:** diğer pencerelerin Aero çerçevesi (sistem başlık çubuğu), oklu ve hep görünen Windows
-  kaydırma çubukları, açık görünüm. Bunlar yalnızca varsayılan değerlerdir: Firefox'ta değiştirdiğin
-  her şey geçerli kalır (Özelleştir > "Başlık çubuğu" dahil).
+- **Web tarayıcısı:** [Waterfox](https://www.waterfox.com) kurulur (AUR `waterfox-bin`; istemezsen
+  `--no-waterfox`) ve eski Chrome görünümüyle Windows 7 Aero çerçevesine alınır:
+  [Geckium](https://github.com/Neo-Kitchenfox/Geckium) (MPL-2.0) ve
+  [Aero UserChrome](https://gitgud.io/souris/aero-userchrome) (Souris, MPL-2.0). Bağlantılar ve
+  Başlat menüsündeki İnternet öğesi Waterfox'ta açılır; kaldırınca önceki tarayıcın geri gelir.
+  Görünüm varsayılan Waterfox profiline kurulur (profil yoksa Waterfox bir kez pencere açmadan
+  başlatılıp profil oluşturulur); dosyaları kurulumda bu sayfalardan indirilir (Aero UserChrome'un
+  resimleri Windows 7'den geldiği için bu depoda yoktur). Waterfox'un kendi görünümü kapatılır, yeni
+  kenar çubuğunun yerine klasik kenar çubuğu gelir. Çerçevenin camını AeroThemePlasma'nın Aero Glass
+  Blur efekti çizer. Geckium'un yükleyicisi `/opt/waterfox` içine kurulur ve yalnızca Geckium'un
+  `chrome/utils` klasörü olan profillerde, o profilin `chrome` klasöründeki betikleri tarayıcının tam
+  yetkisiyle çalıştırır; diğer profiller etkilenmez. Waterfox açıkken atlanır: kapattıktan sonra
+  `win7nux waterfox` ile kur, `win7nux waterfox --undo` ile geri al. Bir tarayıcı teması çerçevenin
+  üstünü boyar: Aero görünümü için Eklentiler > Temalar'da "Sistem teması — otomatik"i seç. Kurulu bir
+  Firefox'a dokunulmaz.
 - **Görev Yöneticisi:** Windows 7 Görev Yöneticisi'nin kopyası
   [TuxManager7](https://github.com/BuggingDev/TuxManager7) (Tux Manager'ın çatalı): aynı altı sekme,
   menüler, sütunlar, yeşil grafikler. Ctrl+Shift+Esc, görev çubuğunun ve Başlat düğmesinin sağ tık
@@ -133,10 +145,12 @@ gecikme, VRR ile uyumlu. Aero efektleri yalnızca masaüstü pencerelerinde çal
 | `win7nux rebuild` | AeroThemePlasma'yı en yeni kaynaktan derler |
 | `win7nux update` | Win7Nux'u ve AeroThemePlasma'yı günceller |
 | `win7nux fonts [KLASÖR]` | Segoe UI'ı bir klasörden ya da Windows bölümünden kurar |
+| `win7nux waterfox` | Waterfox'u eski Chrome görünümüyle Aero çerçevesine alır (Geckium) |
+| `win7nux waterfox --undo` | Waterfox'u Aero çerçevesinden geri alır (`repair` ve `update` geri koymaz) |
 | `win7nux allow-plasma-upgrade` | bekletilen Plasma güncellemesine bir kez izin verir |
 | `win7nux uninstall` | her şeyi kaldırır, eski ayarlarını geri getirir |
 
-Kurulum seçenekleri: `--no-plymouth`, `--no-gtk`, `--no-ms-fonts`, `--reboot`. Örnek:
+Kurulum seçenekleri: `--no-plymouth`, `--no-gtk`, `--no-ms-fonts`, `--no-waterfox`, `--reboot`. Örnek:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/BuggingDev/Win7Nux/main/install.sh | bash -s -- --no-plymouth
@@ -182,9 +196,21 @@ Requirements: CachyOS or another Arch-based system, KDE Plasma 6.6 or newer, x86
   from Microsoft's Windows 11 evaluation image (AUR `ttf-ms-win11-auto`). This repository contains no
   Microsoft files.
 - **GTK apps:** the [Windows-7-Better](https://gitgud.io/Gamer95875/Windows-7-Better) theme.
-- **Firefox:** the Aero frame of every other window (system title bar), always visible Windows
-  scrollbars with arrows, the light look. These are only defaults: anything you change in Firefox
-  wins (including Customize > "Title Bar").
+- **Web browser:** [Waterfox](https://www.waterfox.com) is installed (AUR `waterfox-bin`; skip it
+  with `--no-waterfox`) and gets the old Chrome look inside a Windows 7 Aero frame:
+  [Geckium](https://github.com/Neo-Kitchenfox/Geckium) (MPL-2.0) with
+  [Aero UserChrome](https://gitgud.io/souris/aero-userchrome) (Souris, MPL-2.0). Links and the
+  Start menu's Internet item open in Waterfox; uninstalling brings your previous browser back. The
+  look goes into the default Waterfox profile (without one, Waterfox is started once without a
+  window to make it); the files are downloaded from those pages at install time (Aero UserChrome's
+  pictures come from Windows 7, so they are not in this repository). Waterfox's own style is turned
+  off and the classic sidebar replaces the new one. The glass of the frame is drawn by
+  AeroThemePlasma's Aero Glass Blur effect. Geckium's loader goes into `/opt/waterfox` and, only
+  for profiles that contain Geckium's `chrome/utils`, runs the scripts in that profile's `chrome`
+  folder with the browser's full privileges; other profiles are not affected. While Waterfox runs
+  it is skipped: close it, then run `win7nux waterfox`; `win7nux waterfox --undo` takes it out
+  again. A browser theme paints over the frame: pick "System theme — auto" in Add-ons > Themes for
+  the Aero look. An installed Firefox is left alone.
 - **Task Manager:** a copy of the Windows 7 Task Manager,
   [TuxManager7](https://github.com/BuggingDev/TuxManager7) (a fork of Tux Manager): the same six tabs,
   menus, columns and green graphs. Ctrl+Shift+Esc, the right-click menus of the taskbar and the Start
@@ -265,10 +291,12 @@ effects only work on desktop windows.
 | `win7nux rebuild` | rebuilds AeroThemePlasma from the latest sources |
 | `win7nux update` | updates Win7Nux and AeroThemePlasma |
 | `win7nux fonts [DIR]` | installs Segoe UI from a folder or a Windows partition |
+| `win7nux waterfox` | puts Waterfox in the Aero frame with the old Chrome look (Geckium) |
+| `win7nux waterfox --undo` | takes Waterfox out of the Aero frame (`repair` and `update` leave it out) |
 | `win7nux allow-plasma-upgrade` | lets one paused Plasma upgrade through |
 | `win7nux uninstall` | removes everything and restores your previous settings |
 
-Installer options: `--no-plymouth`, `--no-gtk`, `--no-ms-fonts`, `--reboot`, passed like this:
+Installer options: `--no-plymouth`, `--no-gtk`, `--no-ms-fonts`, `--no-waterfox`, `--reboot`, passed like this:
 `curl -fsSL https://raw.githubusercontent.com/BuggingDev/Win7Nux/main/install.sh | bash -s -- --no-plymouth`
 
 ### Uninstall

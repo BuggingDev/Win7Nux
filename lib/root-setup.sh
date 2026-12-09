@@ -3,8 +3,8 @@
 #
 #   root-setup.sh files REPO_DIR USER   install Win7Nux itself (scripts, hooks, timer, cmd)
 #   root-setup.sh gtk                   Windows 7 GTK theme (Windows-7-Better)
-#   root-setup.sh extras                wallpaper package, default cursor, font fallback, apps, firefox
-#   root-setup.sh firefox               Firefox defaults (system title bar, scrollbars, light look)
+#   root-setup.sh extras                wallpaper package, default cursor, font fallback, apps, waterfox
+#   root-setup.sh waterfox              Geckium's loader in Waterfox's folder (for lib/waterfox.sh)
 #   root-setup.sh apps                  hide developer tools from the Start menu
 #   root-setup.sh plymouth              Windows 7 boot screen (only if Plymouth is installed)
 #   root-setup.sh sddm USER             Windows 7 login screen, default session, SDDM
@@ -124,20 +124,56 @@ do_extras() {
     install -m 644 "$W7N_PREFIX/config/50-win7nux-segoe-fallback.conf" /etc/fonts/conf.d/50-win7nux-segoe-fallback.conf
     fc-cache -s >/dev/null 2>&1 || true
     do_apps
-    do_firefox
+    do_waterfox || warn "Geckium loader"
 }
 
-# -------------------------------------------------------------- firefox
-# Firefox defaults that fit the Windows 7 desktop (config/firefox/win7nux.js):
-# system title bar (SMOD frame), Windows style scrollbars, light look. They
-# are default values, so anything set in Firefox still wins. The folder is
-# the one Arch's and CachyOS's firefox packages read; pacman never removes a
-# file it does not own, so Firefox updates keep it, and a Firefox installed
-# later finds it too.
-do_firefox() {
-    local d=/usr/lib/firefox/browser/defaults/preferences
-    install -d -m 755 "$d"
-    install -m 644 "$W7N_PREFIX/config/firefox/win7nux.js" "$d/win7nux.js"
+# ------------------------------------------------------------- waterfox
+# Geckium's loader (fx-autoconfig) in Waterfox's install folder (/opt/waterfox,
+# AUR waterfox-bin): the same two files as AeroThemePlasma-TR's
+# geckium-autoconfig package. lib/waterfox.sh puts Geckium into the user's
+# profile; the loader runs scripts only for profiles that have Geckium's
+# chrome/utils, so other profiles are untouched. pacman does not own these
+# files, so Waterfox updates keep them. A different file that was already
+# there is kept in $W7N_STATE/waterfox-loader/backup; uninstall.sh removes
+# ours (listed in .../installed) and puts it back.
+GECK_URL=https://github.com/Neo-Kitchenfox/Geckium/releases/download/b0.20.22.0/Geckium_Public_Beta_1.5.0.zip
+GECK_SHA=d24ad3e8a7f8a8d761fa051f10b4753ad91b2d9e13e1f3c2e893901111e34571
+do_waterfox() {
+    local fx=$WATERFOX_DIR st=$W7N_STATE/waterfox-loader zip=$W7N_STATE/src/Geckium_Public_Beta_1.5.0.zip tmp f
+    if [ ! -x "$fx/waterfox" ]; then
+        info "$(t 'Waterfox is not installed: Geckium loader skipped' 'Waterfox kurulu değil: Geckium yükleyicisi atlandı')"
+        return 0
+    fi
+    install -d -m 755 "$W7N_STATE/src" "$st"
+    if ! echo "$GECK_SHA  $zip" | sha256sum -c --quiet - >/dev/null 2>&1; then
+        rm -f "$zip"
+        if ! timeout 600 curl -fsSL --retry 2 --connect-timeout 20 -o "$zip.part" "$GECK_URL" ||
+            ! echo "$GECK_SHA  $zip.part" | sha256sum -c --quiet - >/dev/null 2>&1; then
+            rm -f "$zip.part"
+            warn "Geckium: download failed or sha256 mismatch: $GECK_URL"
+            return 1
+        fi
+        mv "$zip.part" "$zip"
+    fi
+    tmp=$(mktemp -d)
+    if ! unzip -q "$zip" 'Firefox Folder/*' -d "$tmp"; then rm -rf "$tmp"; warn "Geckium: unzip failed"; return 1; fi
+    for f in config.js defaults/pref/config-prefs.js; do
+        [ -f "$tmp/Firefox Folder/$f" ] || { rm -rf "$tmp"; warn "Geckium: zip lacks $f"; return 1; }
+    done
+    for f in config.js defaults/pref/config-prefs.js; do
+        cmp -s "$tmp/Firefox Folder/$f" "$fx/$f" && continue
+        if pacman -Qo "$fx/$f" >/dev/null 2>&1; then
+            warn "Geckium: $fx/$f belongs to $(pacman -Qoq "$fx/$f"); left alone"
+            continue
+        fi
+        if [ -e "$fx/$f" ] && ! grep -qxF "$f" "$st/installed" 2>/dev/null; then
+            install -D -m 644 "$fx/$f" "$st/backup/$f"
+        fi
+        install -D -m 644 "$tmp/Firefox Folder/$f" "$fx/$f"
+        grep -qxF "$f" "$st/installed" 2>/dev/null || echo "$f" >>"$st/installed"
+        info "Geckium: $fx/$f"
+    done
+    rm -rf "$tmp"
 }
 
 # ----------------------------------------------------------------- apps
@@ -366,8 +402,8 @@ case "${1:-}" in
     gtk) do_gtk ;;
     extras) do_extras ;;
     apps) do_apps ;;
-    firefox) do_firefox ;;
+    waterfox) do_waterfox ;;
     plymouth) do_plymouth ;;
     sddm) do_sddm "${2:?user}" ;;
-    *) die "usage: $0 files|gtk|extras|plymouth|sddm" ;;
+    *) die "usage: $0 files|gtk|extras|waterfox|apps|plymouth|sddm" ;;
 esac

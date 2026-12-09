@@ -19,6 +19,8 @@ win7nux $(cat "$W7N_PREFIX/VERSION" 2>/dev/null)
   win7nux rebuild                $(t 'rebuild AeroThemePlasma from the latest sources' 'AeroThemePlasma'"'"'yı en yeni kaynaktan yeniden derle')
   win7nux update                 $(t 'update Win7Nux itself and AeroThemePlasma' 'Win7Nux'"'"'u ve AeroThemePlasma'"'"'yı güncelle')
   win7nux fonts [DIR]            $(t 'install Segoe UI etc. from DIR or a Windows partition' 'Segoe UI vb. yazı tiplerini DIR klasöründen ya da Windows bölümünden kur')
+  win7nux waterfox               $(t 'Waterfox in the Aero frame with the old Chrome look (Geckium)' 'Waterfox'"'"'u eski Chrome görünümüyle Aero çerçevesine al (Geckium)')
+  win7nux waterfox --undo        $(t 'take Waterfox out of the Aero frame again' 'Waterfox'"'"'u Aero çerçevesinden geri al')
   win7nux allow-plasma-upgrade   $(t 'let one paused Plasma upgrade through' 'bekletilen Plasma güncellemesine bir kez izin ver')
   win7nux log                    $(t 'show the last build log' 'son derleme kaydını göster')
   win7nux uninstall              $(t 'remove Win7Nux and AeroThemePlasma' 'Win7Nux ve AeroThemePlasma'"'"'yı kaldır')
@@ -67,6 +69,12 @@ case "$cmd" in
             *) die "$(t 'No Windows fonts found. Give a folder with segoeui.ttf: win7nux fonts /path/to/Fonts' \
                 'Windows yazı tipi bulunamadı. segoeui.ttf içeren klasörü ver: win7nux fonts /yol/Fonts')" ;;
         esac
+        ;;
+    waterfox)
+        not_root
+        # Geckium also needs its loader in Waterfox's folder
+        if [ $# -eq 0 ]; then as_root "$W7N_PREFIX/root-setup.sh" waterfox || warn "Geckium loader"; fi
+        bash "$W7N_PREFIX/waterfox.sh" "$@"
         ;;
     allow-plasma-upgrade)
         as_root touch "$W7N_STATE/allow-plasma-upgrade" &&

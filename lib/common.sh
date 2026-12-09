@@ -6,6 +6,7 @@ W7N_REPO_URL="https://github.com/BuggingDev/Win7Nux.git"
 W7N_PREFIX=/usr/local/lib/win7nux     # installed scripts and data
 W7N_STATE=/var/lib/win7nux            # sources, builds, staging, state (root only)
 W7N_LOG_DIR=/var/log/win7nux
+WATERFOX_DIR=${W7N_TEST_WATERFOX_DIR:-/opt/waterfox}   # Waterfox (AUR waterfox-bin); the variable is for tests
 
 ATP_SESSION_FILE=/usr/share/wayland-sessions/aerothemeplasma.desktop
 ATP_SHELL=io.gitgud.wackyideas.desktop

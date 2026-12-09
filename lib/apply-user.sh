@@ -130,6 +130,13 @@ kw --file kwinrc --group org.kde.kdecoration2 --key ButtonsOnLeft M
 kw --file kwinrc --group org.kde.kdecoration2 --key ButtonsOnRight H_IAX
 # Games: let full screen games tear (lowest latency, VRR friendly).
 kw --file kwinrc --group Compositing --key AllowTearing true
+# Aero Glass Blur draws the glass behind the browser frame (lib/waterfox.sh)
+# only for the windows in its Firefox list (default "firefox"). On Wayland KWin
+# names Waterfox's window after its executable, waterfox-bin; on X11 it is waterfox.
+blurff=$(kreadconfig6 --file kwinrc --group Effect-aeroglassblur --key BlurFirefox --default firefox 2>/dev/null)
+kw --file kwinrc --group Effect-aeroglassblur --key BlurFirefox \
+    "$(printf '%s\n' "${blurff:-firefox}" waterfox-bin waterfox waterfox-default | awk 'NF && !seen[$0]++')"
+busctl --user call org.kde.KWin /Effects org.kde.kwin.Effects reconfigureEffect s aeroglassblur >/dev/null 2>&1 || true
 
 # Windows 7 keyboard shortcuts (Win+Tab = Flip 3D, Win+Up/Down, Win+M, ...):
 # all of them are in lib/shortcuts.sh, with what Windows 7 did. Written to
@@ -260,6 +267,25 @@ Type=Link
 URL=trash:/
 OnlyShowIn=KDE;
 EOF
+fi
+
+# ----------------------------------------------------------- Waterfox
+# Waterfox (install.sh puts it in) with the old Chrome look in the Aero frame
+# (waterfox.sh), and as the web browser: links and the Start menu's Internet
+# item open in it. The browser is set once, keeping the previous one for
+# uninstall.sh; a browser picked later stays. Skipped while Waterfox is not
+# installed; while it runs, the look is skipped with a note on how to put it in later.
+if [ -x "$WATERFOX_DIR/waterfox" ]; then
+    bash "$HERE/waterfox.sh" --auto ||
+        warn "$(t 'Waterfox: not themed; run later: win7nux waterfox' 'Waterfox: temalanmadı; sonra çalıştır: win7nux waterfox')"
+    if [ ! -e "$STATE_DIR/browser.prev" ]; then
+        web=(text/html application/xhtml+xml x-scheme-handler/http x-scheme-handler/https)
+        for m in "${web[@]}"; do
+            echo "$m=$(kreadconfig6 --file mimeapps.list --group "Default Applications" --key "$m" 2>/dev/null)"
+        done >"$STATE_DIR/browser.prev"
+        for m in "${web[@]}"; do kw --file mimeapps.list --group "Default Applications" --key "$m" waterfox.desktop; done
+        kw --file kdeglobals --group General --key BrowserApplication waterfox.desktop
+    fi
 fi
 
 # ---------------------------------------------------------- first run

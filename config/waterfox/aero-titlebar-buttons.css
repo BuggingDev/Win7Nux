@@ -1,0 +1,12 @@
+/* Aero UserChrome on Waterfox under KDE Plasma (lib/waterfox.sh).
+ * Without GNOME settings (no kde-gtk-config / gsettings), GTK reports the button layout
+ * "appmenu:close", so the browser hides its minimize and maximize buttons and Aero UserChrome
+ * draws only the close button. Show them anyway, in Windows order. */
+@media not (-moz-gtk-csd-minimize-button) {
+  .titlebar-buttonbox .titlebar-min { display: flex !important; order: 1 !important; }
+}
+@media not (-moz-gtk-csd-maximize-button) {
+  :root:not([sizemode="maximized"]) .titlebar-buttonbox .titlebar-max,
+  :root[sizemode="maximized"] .titlebar-buttonbox .titlebar-restore { display: flex !important; order: 2 !important; }
+}
+.titlebar-buttonbox .titlebar-close { order: 3 !important; }

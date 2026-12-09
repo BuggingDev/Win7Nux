@@ -8,6 +8,7 @@
 # Options: --no-plymouth  keep the current boot screen
 #          --no-gtk       keep the current GTK theme
 #          --no-ms-fonts  never download Microsoft fonts from Microsoft's image
+#          --no-waterfox  do not install Waterfox (the browser with the Windows 7 look)
 #          --reboot       reboot when done
 #
 # Everything is inside main() so that "curl | bash" runs nothing until the
@@ -36,14 +37,15 @@ main() {
     # shellcheck source=lib/common.sh
     . "$here/lib/common.sh"
 
-    local opt_plymouth=1 opt_gtk=1 opt_msfonts=1 opt_reboot=0 a
+    local opt_plymouth=1 opt_gtk=1 opt_msfonts=1 opt_waterfox=1 opt_reboot=0 a
     for a in "$@"; do
         case "$a" in
             --no-plymouth) opt_plymouth=0 ;;
             --no-gtk) opt_gtk=0 ;;
             --no-ms-fonts) opt_msfonts=0 ;;
+            --no-waterfox) opt_waterfox=0 ;;
             --reboot) opt_reboot=1 ;;
-            -h|--help) sed -n '2,13p' "$here/install.sh"; exit 0 ;;
+            -h|--help) sed -n '2,14p' "$here/install.sh"; exit 0 ;;
             *) die "$(t "unknown option: $a" "bilinmeyen seçenek: $a")" ;;
         esac
     done
@@ -127,6 +129,22 @@ main() {
                 timeout 15m paru -S --needed --noconfirm --skipreview ttf-selawik </dev/null >>"$LOGF" 2>&1
             warn "$(t 'Segoe UI not found; using Selawik instead. For the exact look later: win7nux fonts /path/to/Windows/Fonts' \
                 'Segoe UI bulunamadı; yerine Selawik kullanılıyor. Birebir görünüm için sonra: win7nux fonts /yol/Windows/Fonts')"
+        fi
+    fi
+
+    # ---------------------------------------------------------- browser
+    # Waterfox from the AUR (waterfox-bin: Waterfox's own build, unpacked into
+    # /opt/waterfox); root-setup.sh extras and apply-user.sh then give it the
+    # Windows 7 look and make it the web browser
+    if [ "$opt_waterfox" = 1 ] && [ ! -x "$WATERFOX_DIR/waterfox" ]; then
+        msg "$(t 'Web browser (Waterfox)' 'Web tarayıcısı (Waterfox)')"
+        if command -v paru >/dev/null 2>&1; then
+            timeout 30m paru -S --needed --noconfirm --skipreview waterfox-bin </dev/null >>"$LOGF" 2>&1 ||
+                warn "$(t 'Waterfox could not be installed (AUR waterfox-bin); later: paru -S waterfox-bin, then win7nux waterfox' \
+                    'Waterfox kurulamadı (AUR waterfox-bin); sonra: paru -S waterfox-bin, ardından win7nux waterfox')"
+        else
+            warn "$(t 'Waterfox: paru not found; install the AUR package waterfox-bin, then run: win7nux waterfox' \
+                'Waterfox: paru yok; AUR paketi waterfox-bin'"'"'i kur, sonra şunu çalıştır: win7nux waterfox')"
         fi
     fi
 

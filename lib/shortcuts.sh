@@ -54,6 +54,13 @@ W7N_SHORTCUTS=(
     "services/kcm_access.desktop|_launch|Meta+U|Accessibility"
     # Win+F: search; the Start menu with its search box, as the Win key alone opens it
     "services/win7nux-search.desktop|_launch|Meta+F|Search"
+    # Windows 10's virtual desktops: Ctrl+Win+Left/Right go to the desktop on the
+    # left or right (KDE's default keys), Ctrl+Win+D adds a desktop and goes to it,
+    # Ctrl+Win+F4 closes the one you are on (Win7Nux's KWin script, win7nux-desktops)
+    "kwin|Switch One Desktop to the Left|Meta+Ctrl+Left|Switch One Desktop to the Left"
+    "kwin|Switch One Desktop to the Right|Meta+Ctrl+Right|Switch One Desktop to the Right"
+    "kwin|Win7Nux New Desktop|Meta+Ctrl+D|New Virtual Desktop (Windows 10)"
+    "kwin|Win7Nux Close Desktop|Meta+Ctrl+F4|Close Virtual Desktop (Windows 10)"
     # Win+Shift: the Command Prompt in the folder that has the focus in Explorer
     # (win7nux-cmd-here). It fires when both are let go with no key between, so
     # Win+Shift+Up and the like stay as they are, and the Win key alone still

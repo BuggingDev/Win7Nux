@@ -144,6 +144,11 @@ busctl --user call org.kde.KWin /Effects org.kde.kwin.Effects reconfigureEffect 
 # too (the running kglobalaccel would otherwise overwrite the file).
 # The behaviours KWin lacks come from Win7Nux's KWin script.
 kw --file kwinrc --group Plugins --key win7nux-keysEnabled true
+# Windows 10's virtual desktops: Ctrl+Win+D adds one, Ctrl+Win+F4 closes it
+# (Win7Nux's KWin script), Ctrl+Win+Left/Right go to the next one and, as in
+# Windows, stop at the first and the last
+kw --file kwinrc --group Plugins --key win7nux-desktopsEnabled true
+kw --file kwinrc --group Windows --key RollOverDesktops false
 # shellcheck source=shortcuts.sh
 . "$HERE/shortcuts.sh"
 w7n_shortcuts_file

@@ -104,7 +104,11 @@ Gerekenler: CachyOS ya da başka bir Arch tabanlı sistem, KDE Plasma 6.6 veya �
   menüsünde arama, Win+Pause Sistem, Win+U erişilebilirlik ayarları, Win+P ekran seçimi, Win+Esc
   büyüteçten çıkar. Win+Shift (ikisi birlikte basılıp bırakılınca) Komut İstemi'ni açar: Explorer
   odaktaysa seçili klasörde, seçili dosyanın klasöründe ya da pencerenin gösterdiği klasörde, yoksa
-  ev klasöründe. Hepsi `lib/shortcuts.sh` dosyasındaki tek tablodadır.
+  ev klasöründe. Sanal masaüstleri Windows 10'daki gibidir: Ctrl+Win+D yeni masaüstü açıp ona geçer,
+  Ctrl+Win+Sol/Sağ yandaki masaüstüne geçer (ilk ve sonda durur), Ctrl+Win+F4 bulunduğunuz
+  masaüstünü kapatır ve pencerelerini soldakine taşır. Birden çok masaüstü varken görev çubuğunda,
+  bildirim alanının solunda her masaüstü için küçük bir nokta görünür; sizinki doludur.
+  Hepsi `lib/shortcuts.sh` dosyasındaki tek tablodadır.
 - **Çalıştır:** Explorer'ın `explorer --run` kutusu Başlat düğmesinin üstünde açılır. Yazılan
   programı, klasörü, dosyayı ya da web adresini açar; `cmd`, `control`, `taskmgr` ve `notepad` kısa
   adlarını tanır ve geçmişi hatırlar.
@@ -252,7 +256,11 @@ Requirements: CachyOS or another Arch-based system, KDE Plasma 6.6 or newer, x86
   search, Win+Pause System, Win+U accessibility settings, Win+P display switching, Win+Esc leaves the
   magnifier. Win+Shift (both pressed and let go) opens the Command Prompt: with Explorer focused, in the
   selected folder, the selected file's folder or the folder the window shows; otherwise in the home
-  folder. They are all in one table in `lib/shortcuts.sh`.
+  folder. Virtual desktops work as in Windows 10: Ctrl+Win+D adds a desktop and goes to it,
+  Ctrl+Win+Left/Right go to the one next to it (stopping at the first and the last), Ctrl+Win+F4
+  closes the one you are on and moves its windows to the one on its left. With more than one desktop,
+  the taskbar shows a small dot per desktop left of the notification area, yours filled.
+  They are all in one table in `lib/shortcuts.sh`.
 - **Run:** Explorer's `explorer --run` box opens above the Start button. It opens the program, folder,
   file or web address typed in, knows the short names `cmd`, `control`, `taskmgr` and `notepad`, and
   keeps a history.

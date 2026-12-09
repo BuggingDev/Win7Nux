@@ -1,0 +1,17 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [ { "Name": "Win7Nux" } ],
+        "Category": "Windows and Tasks",
+        "Description": "Which virtual desktop you are on, as small dots on the taskbar",
+        "Description[tr]": "Hangi sanal masaüstünde olduğunuzu görev çubuğunda küçük noktalarla gösterir",
+        "Icon": "virtual-desktops",
+        "Id": "org.win7nux.desktops",
+        "License": "MIT",
+        "Name": "Virtual Desktop Dots",
+        "Name[tr]": "Sanal Masaüstü Noktaları",
+        "Version": "1.0",
+        "Website": "https://github.com/BuggingDev/Win7Nux"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

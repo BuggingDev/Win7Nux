@@ -259,8 +259,10 @@ root_part() {
     rmdir /usr/local/share/kglobalaccel 2>/dev/null || true
     rm -f /usr/local/share/applications/win7nux-run.desktop /usr/local/share/applications/win7nux-system.desktop \
         /usr/local/share/applications/win7nux-search.desktop
-    # the KWin script with the Windows 7 window shortcuts (root-setup.sh files)
-    rm -rf /usr/local/share/kwin/scripts/win7nux-keys
+    # the KWin scripts with the Windows 7 window and virtual desktop keys, and the
+    # virtual desktop dots of the taskbar (root-setup.sh files)
+    rm -rf /usr/local/share/kwin/scripts/win7nux-keys /usr/local/share/kwin/scripts/win7nux-desktops \
+        /usr/local/share/plasma/plasmoids/org.win7nux.desktops
     # the desktop gadgets (root-setup.sh files)
     rm -rf /usr/local/share/plasma/plasmoids/org.win7nux.gadget.*
     # the hidden copies of developer tools' menu entries (root-setup.sh apps)

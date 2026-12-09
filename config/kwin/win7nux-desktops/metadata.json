@@ -1,0 +1,19 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Win7Nux"
+            }
+        ],
+        "Description": "Windows 10's virtual desktop keys KWin has no action for: Ctrl+Win+D adds a desktop, Ctrl+Win+F4 closes the current one",
+        "EnabledByDefault": false,
+        "Icon": "virtual-desktops",
+        "Id": "win7nux-desktops",
+        "License": "MIT",
+        "Name": "Win7Nux virtual desktops",
+        "Website": "https://github.com/BuggingDev/Win7Nux"
+    },
+    "X-Plasma-API": "javascript",
+    "X-Plasma-MainScript": "code/main.js"
+}

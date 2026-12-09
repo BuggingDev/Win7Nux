@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 # Win7Nux: one-time setup inside the first Windows 7 (AeroThemePlasma)
-# session. Both steps need a running Plasma session:
+# session. The steps need a running Plasma session:
 #   - Windows 7 wallpaper on the new desktop
 #   - the Windows 7 keyboard shortcuts of shortcuts.sh, set live in kglobalaccel
+#   - the virtual desktop dots on the taskbar, left of the notification area
+#     (once, also for installs whose first login came before them; taken off,
+#     they stay off)
 # Started from /etc/xdg/autostart; does nothing in other sessions or later.
 set -uo pipefail
 
 STATE_DIR=${XDG_STATE_HOME:-$HOME/.local/state}/win7nux
 FLAG=$STATE_DIR/first-login.done
-[ -e "$FLAG" ] && exit 0
+DOTS=$STATE_DIR/desktop-dots.done
+[ -e "$FLAG" ] && [ -e "$DOTS" ] && exit 0
 
 in_atp() {
     local pid
@@ -24,16 +28,30 @@ done
 in_atp || exit 0
 sleep 5   # let the panel and the desktop finish loading
 
-WP=/usr/local/share/wallpapers/Win7Nux
-if [ -d "$WP" ]; then
-    plasma-apply-wallpaperimage "$WP" >/dev/null 2>&1 || true
+HERE=$(dirname "$(readlink -f "$0")")
+mkdir -p "$STATE_DIR"
+
+if [ ! -e "$FLAG" ]; then
+    WP=/usr/local/share/wallpapers/Win7Nux
+    if [ -d "$WP" ]; then
+        plasma-apply-wallpaperimage "$WP" >/dev/null 2>&1 || true
+    fi
+
+    # Windows 7 keyboard shortcuts (Win+Tab = Flip 3D, Win+E = Explorer, Win+Up,
+    # ...), set live in kglobalaccel: the table is in shortcuts.sh
+    # shellcheck source=shortcuts.sh
+    . "$HERE/shortcuts.sh"
+    w7n_shortcuts_live
+    touch "$FLAG"
 fi
 
-# Windows 7 keyboard shortcuts (Win+Tab = Flip 3D, Win+E = Explorer, Win+Up,
-# ...), set live in kglobalaccel: the table is in shortcuts.sh
-# shellcheck source=shortcuts.sh
-. "$(dirname "$(readlink -f "$0")")/shortcuts.sh"
-w7n_shortcuts_live
-
-mkdir -p "$STATE_DIR"
-touch "$FLAG"
+# The virtual desktop dots, dropped left of the notification area
+# (config/desktop-dots.js; installed next to this script, or in the checkout)
+if [ ! -e "$DOTS" ] && [ -d /usr/local/share/plasma/plasmoids/org.win7nux.desktops ]; then
+    js=$HERE/config/desktop-dots.js
+    [ -f "$js" ] || js=$HERE/../config/desktop-dots.js
+    if [ -f "$js" ] && busctl --user call org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell \
+        evaluateScript s "$(cat "$js")" >/dev/null 2>&1; then
+        touch "$DOTS"
+    fi
+fi

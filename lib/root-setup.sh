@@ -58,6 +58,7 @@ do_files() {
     install -m 644 "$repo/config/win7nux-firstlogin.desktop" /etc/xdg/autostart/
     install_keys_script "$repo"
     install_gadgets "$repo"
+    install_plasmoids "$repo"
 
     echo "$user" >"$ST/user"
 }
@@ -80,14 +81,32 @@ install_gadgets() { # repo
     done
 }
 
-# The KWin script with the Windows 7 window shortcuts KWin lacks (Win+Up,
-# Win+Down, Win+M...); lib/shortcuts.sh sets the keys, apply-user.sh enables it
+# The KWin scripts with the shortcuts KWin has no action for: Windows 7's window
+# keys (win7nux-keys: Win+Up, Win+Down, Win+M...) and Windows 10's virtual
+# desktop keys (win7nux-desktops: Ctrl+Win+D, Ctrl+Win+F4); lib/shortcuts.sh
+# sets the keys, apply-user.sh enables them
 install_keys_script() { # repo
-    local d=/usr/local/share/kwin/scripts/win7nux-keys
-    rm -rf "$d"
-    install -d -m 755 "$d/contents/code"
-    install -m 644 "$1/config/kwin/win7nux-keys/metadata.json" "$d/"
-    install -m 644 "$1/config/kwin/win7nux-keys/contents/code/main.js" "$d/contents/code/"
+    local name d
+    for name in win7nux-keys win7nux-desktops; do
+        d=/usr/local/share/kwin/scripts/$name
+        rm -rf "$d"
+        install -d -m 755 "$d/contents/code"
+        install -m 644 "$1/config/kwin/$name/metadata.json" "$d/"
+        install -m 644 "$1/config/kwin/$name/contents/code/main.js" "$d/contents/code/"
+    done
+}
+
+# Taskbar widgets of Win7Nux's own (config/plasmoids): the virtual desktop dots
+install_plasmoids() { # repo
+    local src=$1/config/plasmoids dest=/usr/local/share/plasma/plasmoids p id
+    [ -d "$src" ] || return 0
+    install -d -m 755 "$dest"
+    for p in "$src"/org.win7nux.*/; do
+        id=$(basename "$p")
+        rm -rf "${dest:?}/$id"
+        cp -R "$p" "$dest/$id"
+        chmod -R u=rwX,go=rX "$dest/$id"
+    done
 }
 
 # ------------------------------------------------------------------ gtk

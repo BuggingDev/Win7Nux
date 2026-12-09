@@ -250,6 +250,15 @@ root_part() {
     fi
     update-mime-database /usr/share/mime >/dev/null 2>&1 || true
 
+    # Dolphin, if Win7Nux removed it for Explorer (root-setup.sh dolphin)
+    if [ -s "$st/dolphin-removed" ]; then
+        pkgs=$(LC_ALL=C sort -u "$st/dolphin-removed" | tr '\n' ' ')
+        info "$(t "reinstalling the file manager: $pkgs" "dosya yöneticisi yeniden kuruluyor: $pkgs")"
+        # shellcheck disable=SC2086  # one word per package
+        pacman -S --needed --noconfirm $pkgs ||
+            warn "$(t "could not reinstall $pkgs; run: sudo pacman -S $pkgs" "$pkgs yeniden kurulamadı; şunu çalıştır: sudo pacman -S $pkgs")"
+    fi
+
     # the rest of Win7Nux
     rm -rf /usr/share/themes/Windows-7-Better /usr/local/share/wallpapers/Win7Nux /usr/local/share/win7nux
     rm -f /usr/local/share/konsole/CommandPrompt.profile /usr/local/share/konsole/CommandPrompt.colorscheme \

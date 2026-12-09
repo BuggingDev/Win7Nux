@@ -67,10 +67,12 @@ W7N_SHORTCUTS=(
     # opens the Start menu.
     "services/win7nux-cmd-here.desktop|_launch|Meta+Shift|Open Command Prompt Here"
 )
-# Win+E: Explorer on Computer, only with Explorer installed (Dolphin's Meta+E goes)
+# Win+E: Explorer on Computer, only with Explorer installed (Dolphin's Meta+E
+# goes, while Dolphin is there at all)
 if [ -x /usr/local/bin/explorer ]; then
+    [ -f /usr/share/applications/org.kde.dolphin.desktop ] &&
+        W7N_SHORTCUTS+=("services/org.kde.dolphin.desktop|_launch|none|Dolphin")
     W7N_SHORTCUTS+=(
-        "services/org.kde.dolphin.desktop|_launch|none|Dolphin"
         "services/linux-explorer.desktop|_launch|Meta+E|File Explorer"
         # Win+R: the Run box (explorer --run); Spectacle keeps only Meta+Shift+R
         # for recording a region, and it comes first so Meta+R is free

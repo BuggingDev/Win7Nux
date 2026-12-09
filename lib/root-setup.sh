@@ -6,6 +6,7 @@
 #   root-setup.sh extras                wallpaper package, default cursor, font fallback, apps, waterfox
 #   root-setup.sh waterfox              Geckium's loader in Waterfox's folder (for lib/waterfox.sh)
 #   root-setup.sh apps                  hide developer tools from the Start menu
+#   root-setup.sh dolphin               remove Dolphin once Explorer works (Explorer opens every folder)
 #   root-setup.sh plymouth              Windows 7 boot screen (only if Plymouth is installed)
 #   root-setup.sh sddm USER             Windows 7 login screen, default session, SDDM
 set -Euo pipefail
@@ -211,28 +212,31 @@ do_waterfox() {
 W7N_HIDDEN_MARK=X-Win7Nux-Hidden=true
 do_apps() {
     local dir=/usr/local/share/applications list=$W7N_PREFIX/config/hidden-apps.txt
-    local want pat src id f
+    local want pats pat src id f
     install -d -m 755 "$dir"
     want=$(mktemp -d)
-    if [ -f "$list" ]; then
-        while IFS= read -r pat; do
-            pat=${pat%%#*}
-            pat=${pat//[[:space:]]/}
-            [ -n "$pat" ] || continue
-            for src in /usr/share/applications/$pat; do
-                [ -f "$src" ] || continue
-                id=${src##*/}
-                [ -e "$dir/$id" ] && ! grep -qx "$W7N_HIDDEN_MARK" "$dir/$id" && continue
-                awk -v mark="$W7N_HIDDEN_MARK" '
-                    function hide() { if (main && !done) { print "NoDisplay=true"; print mark; done = 1 } }
-                    /^\[/ { hide(); main = ($0 == "[Desktop Entry]") }
-                    main && /^NoDisplay=/ { next }
-                    { print }
-                    END { hide() }
-                ' "$src" >"$want/$id"
-            done
-        done <"$list"
-    fi
+    pats=$want/.patterns
+    : >"$pats"
+    if [ -f "$list" ]; then cat "$list" >>"$pats"; fi
+    # Dolphin, when another package needed it and it stayed (do_dolphin)
+    if [ -e "$ST/dolphin-hidden" ]; then echo org.kde.dolphin.desktop >>"$pats"; fi
+    while IFS= read -r pat; do
+        pat=${pat%%#*}
+        pat=${pat//[[:space:]]/}
+        [ -n "$pat" ] || continue
+        for src in /usr/share/applications/$pat; do
+            [ -f "$src" ] || continue
+            id=${src##*/}
+            [ -e "$dir/$id" ] && ! grep -qx "$W7N_HIDDEN_MARK" "$dir/$id" && continue
+            awk -v mark="$W7N_HIDDEN_MARK" '
+                function hide() { if (main && !done) { print "NoDisplay=true"; print mark; done = 1 } }
+                /^\[/ { hide(); main = ($0 == "[Desktop Entry]") }
+                main && /^NoDisplay=/ { next }
+                { print }
+                END { hide() }
+            ' "$src" >"$want/$id"
+        done
+    done <"$pats"
     for f in "$dir"/*.desktop; do
         [ -f "$f" ] && grep -qx "$W7N_HIDDEN_MARK" "$f" && [ ! -e "$want/${f##*/}" ] && rm -f "$f"
     done
@@ -241,6 +245,54 @@ do_apps() {
         cmp -s "$f" "$dir/${f##*/}" || install -m 644 "$f" "$dir/${f##*/}"
     done
     rm -rf "$want"
+}
+
+# -------------------------------------------------------------- dolphin
+# Explorer opens every folder: it is the folder handler (apply-user.sh), and
+# its D-Bus service in /usr/local/share comes before Dolphin's on the bus's
+# search path, so "Open containing folder" in other programs starts Explorer.
+# Dolphin itself goes, but only once Explorer runs. Only Dolphin and its
+# plugins are removed, not their dependencies: Explorer is no package, so
+# pacman would count the KDE libraries it uses (kio-extras and others) as
+# orphans. The removed packages are listed in $ST/dolphin-removed for
+# uninstall.sh. If another package needs Dolphin, it stays, out of the Start
+# menu ($ST/dolphin-hidden, do_apps).
+do_dolphin() {
+    local exp=/usr/local/bin/explorer p pkgs=() pid req
+    pacman -Q dolphin >/dev/null 2>&1 || return 0
+    if [ ! -x "$exp" ] || ! QT_QPA_PLATFORM=offscreen timeout 30 "$exp" --version >/dev/null 2>&1; then
+        warn "$(t 'Explorer is not working yet: Dolphin kept' 'Explorer henüz çalışmıyor: Dolphin bırakıldı')"
+        return 0
+    fi
+    # Its plugins go with it; any other package that needs Dolphin keeps it
+    req=$(pacman -Qi dolphin | sed -n 's/^Required By *: *//p' | tr -s ' ' '\n' |
+        grep -v -x -e None -e dolphin-plugins -e '' | paste -sd' ' - || true)
+    if [ -n "$req" ]; then
+        : >"$ST/dolphin-hidden"
+        do_apps
+        warn "$(t "Dolphin is needed by $req: kept, out of the Start menu; Explorer still opens every folder" \
+            "Dolphin şu paketlere gerekli: $req. Bırakıldı, Başlat menüsünden gizlendi; klasörler yine Explorer'da açılır")"
+        return 0
+    fi
+    for p in dolphin dolphin-plugins; do
+        pacman -Q "$p" >/dev/null 2>&1 && pkgs+=("$p")
+    done
+    mkdir -p "$W7N_LOG_DIR"
+    if ! pacman -Rn --noconfirm "${pkgs[@]}" >>"$W7N_LOG_DIR/dolphin.log" 2>&1; then
+        warn "$(t "Dolphin could not be removed (see $W7N_LOG_DIR/dolphin.log); Explorer still opens every folder" \
+            "Dolphin kaldırılamadı (bkz. $W7N_LOG_DIR/dolphin.log); klasörler yine Explorer'da açılır")"
+        return 0
+    fi
+    printf '%s\n' "${pkgs[@]}" >>"$ST/dolphin-removed"
+    rm -f "$ST/dolphin-hidden"
+    # Its background copy (dolphin --daemon) held the file manager's bus name;
+    # a running Explorer takes it over once that is gone
+    for pid in $(pgrep -x dolphin); do
+        case " $(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null) " in
+            *' --daemon '*) kill "$pid" 2>/dev/null ;;
+        esac
+    done
+    info "$(t "removed: ${pkgs[*]}; Explorer opens every folder" "kaldırıldı: ${pkgs[*]}; her klasör Explorer'da açılır")"
 }
 
 # ------------------------------------------------------------- plymouth
@@ -429,5 +481,6 @@ case "${1:-}" in
     waterfox) do_waterfox ;;
     plymouth) do_plymouth ;;
     sddm) do_sddm "${2:?user}" ;;
-    *) die "usage: $0 files|gtk|extras|waterfox|apps|plymouth|sddm" ;;
+    dolphin) do_dolphin ;;
+    *) die "usage: $0 files|gtk|extras|waterfox|apps|dolphin|plymouth|sddm" ;;
 esac

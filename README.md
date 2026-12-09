@@ -74,9 +74,14 @@ Gerekenler: CachyOS ya da başka bir Arch tabanlı sistem, KDE Plasma 6.6 veya �
   [Linux Explorer](https://github.com/BuggingDev/linux-explorer) (actuallyaridan'ın linux-explorer'ının
   çatalı). Bilgisayar sayfası diskleri Windows 7'deki gruplarla, kapasite çubuklarıyla ve boyut
   yazımıyla gösterir. Alttaki ayrıntılar bölmesi Çalışma grubu, İşlemci ve Bellek bilgisini yazar. Sol
-  bölmede Sık Kullanılanlar, Kitaplıklar, Bilgisayar ve Ağ vardır. Win+E ve Başlat menüsündeki
-  Bilgisayar onu açar, klasörler de onda açılır. Denetim Masası da içindedir. Kaynaktan derlenir; her
-  ayrıntının kaynağı [burada](https://github.com/BuggingDev/linux-explorer/blob/win7/docs/windows7.md).
+  bölmede Sık Kullanılanlar, Kitaplıklar, Bilgisayar ve Ağ vardır. Sık Kullanılanlar'da Windows 10/11'in
+  Hızlı erişimi gibi sabitlenmiş klasörler (Windows 7 atlama listesi iğnesiyle) ve sık girilen klasörler
+  kendiliğinden çıkar. Windows 11'in sekmeleri Windows 7 görünümüyle adres çubuğunun altındadır
+  (Ctrl+T, Ctrl+W, Ctrl+Tab, orta tık arka planda sekme açar). Win+E ve Başlat menüsündeki Bilgisayar
+  onu açar. Klasörler ve diğer programların "klasörü aç" istekleri de onda açılır. Dolphin'in yerini
+  alır: kurulum Dolphin'i kaldırır (`--keep-dolphin` ile kalır). Denetim Masası da içindedir.
+  Kaynaktan derlenir; her ayrıntının kaynağı
+  [burada](https://github.com/BuggingDev/linux-explorer/blob/win7/docs/windows7.md).
 - **Görev çubuğu menüsü:** Görev çubuğu düğmesine sağ tıklayınca Windows 7 atlama listesi açılır, Windows 11
   kadar sade: Görevler (uygulamanın kendi eylemleri), uygulamanın adı, Görev çubuğuna sabitle/kaldır,
   Görevi sonlandır (uygulamayı yardımcı süreçleriyle kapatır) ve Pencereyi kapat.
@@ -156,7 +161,8 @@ gecikme, VRR ile uyumlu. Aero efektleri yalnızca masaüstü pencerelerinde çal
 | `win7nux allow-plasma-upgrade` | bekletilen Plasma güncellemesine bir kez izin verir |
 | `win7nux uninstall` | her şeyi kaldırır, eski ayarlarını geri getirir |
 
-Kurulum seçenekleri: `--no-plymouth`, `--no-gtk`, `--no-ms-fonts`, `--no-waterfox`, `--reboot`. Örnek:
+Kurulum seçenekleri: `--no-plymouth`, `--no-gtk`, `--no-ms-fonts`, `--no-waterfox`, `--keep-dolphin`,
+`--reboot`. Örnek:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/BuggingDev/Win7Nux/main/install.sh | bash -s -- --no-plymouth
@@ -169,8 +175,8 @@ win7nux uninstall
 ```
 
 Eski KDE/GTK ayarların (`~/.local/state/win7nux/backup-original`), giriş yöneticin, giriş ekranı
-teman ve açılış ekranın geri gelir. Kopyalanan Windows yazı tipleri `/usr/local/share/fonts/win7nux`
-içinde kalır.
+teman ve açılış ekranın geri gelir. Kurulum Dolphin'i kaldırdıysa yeniden kurulur. Kopyalanan Windows
+yazı tipleri `/usr/local/share/fonts/win7nux` içinde kalır.
 
 ---
 
@@ -228,8 +234,13 @@ Requirements: CachyOS or another Arch-based system, KDE Plasma 6.6 or newer, x86
   [Linux Explorer](https://github.com/BuggingDev/linux-explorer) (a fork of actuallyaridan's
   linux-explorer). The Computer page shows the drives in Windows 7's groups, with its capacity bars and
   size format. The details pane shows the Workgroup, Processor and Memory. The navigation pane has
-  Favorites, Libraries, Computer and Network. Win+E and Computer in the Start menu open it, and folders
-  open in it. The Control Panel is part of it. Built from source; every detail has a
+  Favorites, Libraries, Computer and Network. Like Windows 10 and 11's Quick access, Favorites lists
+  the pinned folders, which have Windows 7's jump list pin, and then the folders used most, which
+  appear on their own. Windows 11's tabs are under the address bar in the Windows 7 look: Ctrl+T,
+  Ctrl+W and Ctrl+Tab work, and a middle click opens a folder in a background tab. Win+E and Computer
+  in the Start menu open it. Folders open in it, and so do other programs' requests to show a folder.
+  It replaces Dolphin: the installer removes Dolphin unless you pass `--keep-dolphin`. The Control
+  Panel is part of it. Built from source; every detail has a
   [source](https://github.com/BuggingDev/linux-explorer/blob/win7/docs/windows7.md).
 - **Taskbar menu:** right-clicking a taskbar button opens the Windows 7 jump list, as plain as Windows
   11's: Tasks (the app's own actions), the app's name, Pin to/Unpin from taskbar, End task (ends the
@@ -308,7 +319,8 @@ effects only work on desktop windows.
 | `win7nux allow-plasma-upgrade` | lets one paused Plasma upgrade through |
 | `win7nux uninstall` | removes everything and restores your previous settings |
 
-Installer options: `--no-plymouth`, `--no-gtk`, `--no-ms-fonts`, `--no-waterfox`, `--reboot`, passed like this:
+Installer options: `--no-plymouth`, `--no-gtk`, `--no-ms-fonts`, `--no-waterfox`, `--keep-dolphin`, `--reboot`,
+passed like this:
 `curl -fsSL https://raw.githubusercontent.com/BuggingDev/Win7Nux/main/install.sh | bash -s -- --no-plymouth`
 
 ### Uninstall
@@ -318,7 +330,8 @@ win7nux uninstall
 ```
 
 Your previous KDE/GTK settings (`~/.local/state/win7nux/backup-original`), login manager, login screen
-theme and boot screen come back. Copied Windows fonts stay in `/usr/local/share/fonts/win7nux`.
+theme and boot screen come back. If the installer removed Dolphin, it is installed again. Copied
+Windows fonts stay in `/usr/local/share/fonts/win7nux`.
 
 ---
 
@@ -365,7 +378,13 @@ built, the desktop is still installed and the retry timer builds it later.
 
 libAeroQt and Explorer are built after it with CMake: libAeroQt into `/usr`, because Arch's loader does
 not search `/usr/local/lib`, and Explorer into `/usr/local`. Win7Nux makes Explorer the program that
-opens folders and gives it Win+E. Dolphin's Meta+E is turned off while Explorer is installed. Like
+opens folders and gives it Win+E. Explorer's D-Bus service for `org.freedesktop.FileManager1` (the
+"Open containing folder" of other programs) is in `/usr/local/share/dbus-1/services`. That folder
+comes before Dolphin's on the bus's search path. Once Explorer runs, the installer removes Dolphin and
+its plugins with `pacman -Rn`, which leaves their dependencies alone, because Explorer is not a pacman
+package and pacman would count the KDE libraries it uses as orphans. The removed packages are listed in
+`/var/lib/win7nux/state/dolphin-removed` for uninstall. If another package needs Dolphin, it stays,
+hidden from the Start menu. Like
 TuxManager7, these are programs the desktop works without: if they cannot be built, the retry timer
 builds them later.
 

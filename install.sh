@@ -9,6 +9,7 @@
 #          --no-gtk       keep the current GTK theme
 #          --no-ms-fonts  never download Microsoft fonts from Microsoft's image
 #          --no-waterfox  do not install Waterfox (the browser with the Windows 7 look)
+#          --keep-dolphin keep Dolphin (by default Explorer replaces it)
 #          --reboot       reboot when done
 #
 # Everything is inside main() so that "curl | bash" runs nothing until the
@@ -37,15 +38,16 @@ main() {
     # shellcheck source=lib/common.sh
     . "$here/lib/common.sh"
 
-    local opt_plymouth=1 opt_gtk=1 opt_msfonts=1 opt_waterfox=1 opt_reboot=0 a
+    local opt_plymouth=1 opt_gtk=1 opt_msfonts=1 opt_waterfox=1 opt_dolphin=0 opt_reboot=0 a
     for a in "$@"; do
         case "$a" in
             --no-plymouth) opt_plymouth=0 ;;
             --no-gtk) opt_gtk=0 ;;
             --no-ms-fonts) opt_msfonts=0 ;;
             --no-waterfox) opt_waterfox=0 ;;
+            --keep-dolphin) opt_dolphin=1 ;;
             --reboot) opt_reboot=1 ;;
-            -h|--help) sed -n '2,14p' "$here/install.sh"; exit 0 ;;
+            -h|--help) sed -n '2,15p' "$here/install.sh"; exit 0 ;;
             *) die "$(t "unknown option: $a" "bilinmeyen seçenek: $a")" ;;
         esac
     done
@@ -90,7 +92,7 @@ main() {
     local pkgs=(git cmake extra-cmake-modules ninja curl unzip qt6-virtualkeyboard qt6-multimedia
         qt6-5compat qt6-wayland plasma-wayland-protocols wayland-protocols vulkan-headers plasma5support
         kvantum sddm sddm-kcm base-devel plasma-nm plasma-pa plasma-workspace plasma-desktop
-        rsync ccache konsole dolphin ttf-cascadia-code qt6-tools
+        rsync ccache konsole ttf-cascadia-code qt6-tools
         frameworkintegration kcompletion kio kio-extras solid libcups)
     pacman -Q plasma-workspace >/dev/null 2>&1 || pkgs+=(plasma-meta)
     if [ "$opt_plymouth" = 1 ] && pacman -Q plymouth >/dev/null 2>&1; then pkgs+=(imagemagick); fi
@@ -146,6 +148,14 @@ main() {
             warn "$(t 'Waterfox: paru not found; install the AUR package waterfox-bin, then run: win7nux waterfox' \
                 'Waterfox: paru yok; AUR paketi waterfox-bin'"'"'i kur, sonra şunu çalıştır: win7nux waterfox')"
         fi
+    fi
+
+    # ----------------------------------------------------- file manager
+    # Explorer, built with AeroThemePlasma above, opens every folder, so Dolphin
+    # goes (only once Explorer runs; uninstall.sh puts it back)
+    if [ "$opt_dolphin" = 0 ]; then
+        msg "$(t 'File manager: Explorer instead of Dolphin' 'Dosya yöneticisi: Dolphin yerine Explorer')"
+        sudo bash "$W7N_PREFIX/root-setup.sh" dolphin 2>&1 | tee -a "$LOGF" || warn "Dolphin"
     fi
 
     # ----------------------------------------------------------- extras

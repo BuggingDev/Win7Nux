@@ -82,6 +82,25 @@ Item {
         opacity: row.muted ? 0.5 : 1
     }
 
+    // The icon mutes too (as in Windows 11's flyout), over the whole height
+    // of the line and up to where the slider's area starts
+    MouseArea {
+        id: iconButton
+
+        x: 0
+        y: 0
+        width: row.iconColumn + 2
+        height: row.height
+
+        enabled: row.pulseObject !== null
+        onClicked: row.setMuted(!row.muted)
+
+        PlasmaCore.ToolTipArea {
+            anchors.fill: parent
+            mainText: row.muted ? i18n("Unmute %1", row.label) : i18n("Mute %1", row.label)
+        }
+    }
+
     Item {
         id: nameLine
 
@@ -92,6 +111,8 @@ Item {
             top: parent.top
         }
         height: nameText.implicitHeight
+        // Over the slider, which takes the whole line: the device name button stays clickable
+        z: 2
 
         // Windows 7's mixer: a flat button, framed under the pointer
         KSvg.FrameSvgItem {
@@ -151,6 +172,9 @@ Item {
         }
     }
 
+    // The layout of the line under the name: the slider's place, then the
+    // mute button's. The controls themselves are larger than what they draw
+    // (below), so that they are easy to hit.
     RowLayout {
         id: controls
 
@@ -161,47 +185,90 @@ Item {
         }
         spacing: 2
 
-        Win7NuxHSlider {
-            id: slider
-
+        Item {
+            id: sliderSlot
             Layout.fillWidth: true
-
-            from: PulseAudio.MinimalVolume
-            to: row.raiseMaximum || (row.pulseObject && row.pulseObject.volume >= PulseAudio.NormalVolume * 1.01)
-                ? PulseAudio.MaximalVolume : PulseAudio.NormalVolume
-            stepSize: PulseAudio.NormalVolume / 100.0
-            wheelStep: row.wheelStep
-            // "to" first, so that a new maximum moves the thumb too
-            value: to, (row.pulseObject ? row.pulseObject.volume : 0)
-            enabled: row.pulseObject ? row.pulseObject.volumeWritable !== false : false
-            muted: row.muted
-            volumeObject: row.levelMeter ? row.meterObject : null
-
-            onMoved: {
-                row.setVolume(value);
-                if (row.muted) {
-                    row.setMuted(false);
-                }
-            }
-            onPressedChanged: {
-                if (!pressed) {
-                    // Back to what PulseAudio has, in case it refused the last step
-                    value = Qt.binding(() => row.pulseObject ? row.pulseObject.volume : 0);
-                    row.sliderReleased();
-                }
-            }
+            implicitHeight: 20
         }
-
-        MouseArea {
-            id: muteButton
-
+        Item {
+            id: muteSlot
             Layout.preferredWidth: 26
             Layout.preferredHeight: 20
             Layout.alignment: Qt.AlignVCenter
+        }
+    }
 
-            enabled: row.pulseObject !== null
-            hoverEnabled: true
-            onClicked: row.setMuted(!row.muted)
+    // The mouse wheel anywhere on the line changes its volume
+    WheelHandler {
+        acceptedButtons: Qt.NoButton
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        enabled: slider.enabled
+        onWheel: wheel => slider.wheelStepBy(wheel)
+    }
+
+    // Takes the whole height of the line and a few pixels past both ends of
+    // the groove; its paddings keep the groove and thumb where the slot is
+    Win7NuxHSlider {
+        id: slider
+
+        readonly property int grab: 6
+
+        x: controls.x + sliderSlot.x - grab
+        y: 0
+        width: sliderSlot.width + 2 * grab
+        height: row.height
+        leftPadding: 1 + grab
+        rightPadding: 1 + grab
+        topPadding: controls.y + sliderSlot.y
+        bottomPadding: Math.max(0, row.height - topPadding - sliderSlot.height)
+        ownWheel: false
+
+        from: PulseAudio.MinimalVolume
+        to: row.raiseMaximum || (row.pulseObject && row.pulseObject.volume >= PulseAudio.NormalVolume * 1.01)
+            ? PulseAudio.MaximalVolume : PulseAudio.NormalVolume
+        stepSize: PulseAudio.NormalVolume / 100.0
+        wheelStep: row.wheelStep
+        // "to" first, so that a new maximum moves the thumb too
+        value: to, (row.pulseObject ? row.pulseObject.volume : 0)
+        enabled: row.pulseObject ? row.pulseObject.volumeWritable !== false : false
+        muted: row.muted
+        volumeObject: row.levelMeter ? row.meterObject : null
+
+        onMoved: {
+            row.setVolume(value);
+            if (row.muted) {
+                row.setMuted(false);
+            }
+        }
+        onPressedChanged: {
+            if (!pressed) {
+                // Back to what PulseAudio has, in case it refused the last step
+                value = Qt.binding(() => row.pulseObject ? row.pulseObject.volume : 0);
+                row.sliderReleased();
+            }
+        }
+    }
+
+    // The mute button: drawn the size of its slot, clickable over the whole
+    // height of the line and 32 px wide, centred on the icon
+    MouseArea {
+        id: muteButton
+
+        x: controls.x + muteSlot.x + Math.round((muteSlot.width - width) / 2)
+        y: 0
+        width: 32
+        height: row.height
+
+        enabled: row.pulseObject !== null
+        hoverEnabled: true
+        onClicked: row.setMuted(!row.muted)
+
+        Item {
+            id: muteArt
+            x: controls.x + muteSlot.x - muteButton.x
+            y: controls.y + muteSlot.y
+            width: muteSlot.width
+            height: muteSlot.height
 
             KSvg.FrameSvgItem {
                 anchors.fill: parent
@@ -223,12 +290,12 @@ Item {
                 imagePath: Qt.resolvedUrl("svgs/control.svg")
                 elementId: row.muted ? "unmute" : "mute"
             }
+        }
 
-            // Windows 7: "Mute Speakers", "Unmute System Sounds"
-            PlasmaCore.ToolTipArea {
-                anchors.fill: parent
-                mainText: row.muted ? i18n("Unmute %1", row.label) : i18n("Mute %1", row.label)
-            }
+        // Windows 7: "Mute Speakers", "Unmute System Sounds"
+        PlasmaCore.ToolTipArea {
+            anchors.fill: parent
+            mainText: row.muted ? i18n("Unmute %1", row.label) : i18n("Mute %1", row.label)
         }
     }
 }

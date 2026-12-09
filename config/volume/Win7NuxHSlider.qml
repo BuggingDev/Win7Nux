@@ -48,28 +48,33 @@ PC3.Slider {
 
     // The wheel moves by the volume step, not by stepSize (QTBUG-93081)
     wheelEnabled: false
+    // False when a larger area around the slider takes the wheel and calls
+    // wheelStepBy (the flyout's lines)
+    property bool ownWheel: true
+    property int wheelDelta: 0
+    function wheelStepBy(wheel) {
+        const lastValue = control.value;
+        const delta = (wheel.angleDelta.y || -wheel.angleDelta.x) * (wheel.inverted ? -1 : 1);
+        wheelDelta += delta;
+        // 120 is one notch of a common mouse wheel
+        while (wheelDelta >= 120) {
+            wheelDelta -= 120;
+            control.value = Math.min(control.to, control.value + control.wheelStep);
+        }
+        while (wheelDelta <= -120) {
+            wheelDelta += 120;
+            control.value = Math.max(control.from, control.value - control.wheelStep);
+        }
+        if (lastValue !== control.value) {
+            control.moved();
+        }
+    }
     WheelHandler {
         orientation: Qt.Vertical | Qt.Horizontal
-        property int wheelDelta: 0
         acceptedButtons: Qt.NoButton
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-        onWheel: wheel => {
-            const lastValue = control.value;
-            const delta = (wheel.angleDelta.y || -wheel.angleDelta.x) * (wheel.inverted ? -1 : 1);
-            wheelDelta += delta;
-            // 120 is one notch of a common mouse wheel
-            while (wheelDelta >= 120) {
-                wheelDelta -= 120;
-                control.value = Math.min(control.to, control.value + control.wheelStep);
-            }
-            while (wheelDelta <= -120) {
-                wheelDelta += 120;
-                control.value = Math.max(control.from, control.value - control.wheelStep);
-            }
-            if (lastValue !== control.value) {
-                control.moved();
-            }
-        }
+        enabled: control.ownWheel
+        onWheel: wheel => control.wheelStepBy(wheel)
     }
 
     // The percentage while dragging, as on the applet's vertical sliders

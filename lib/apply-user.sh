@@ -131,13 +131,22 @@ kw --file kwinrc --group org.kde.kdecoration2 --key ButtonsOnRight H_IAX
 # Games: let full screen games tear (lowest latency, VRR friendly).
 kw --file kwinrc --group Compositing --key AllowTearing true
 
-# Win+Tab = Flip 3D, Alt+Tab = Aero thumbnails (as in Windows 7). The running
-# kglobalaccel may overwrite this file, so first-login.sh also sets it live.
-# (KConfig stores the list separator as a real tab character.)
-kw --file kglobalshortcutsrc --group kwin --key "Walk Through Windows" $'Alt+Tab,Alt+Tab\tMeta+Tab,Walk Through Windows'
-kw --file kglobalshortcutsrc --group kwin --key "Walk Through Windows (Reverse)" $'Alt+Shift+Tab,Alt+Shift+Tab\tMeta+Shift+Tab,Walk Through Windows (Reverse)'
-kw --file kglobalshortcutsrc --group kwin --key "Walk Through Windows Alternative" "Meta+Tab,none,Walk Through Windows Alternative"
-kw --file kglobalshortcutsrc --group kwin --key "Walk Through Windows Alternative (Reverse)" "Meta+Shift+Tab,none,Walk Through Windows Alternative (Reverse)"
+# Windows 7 keyboard shortcuts (Win+Tab = Flip 3D, Win+Up/Down, Win+M, ...):
+# all of them are in lib/shortcuts.sh, with what Windows 7 did. Written to
+# kglobalshortcutsrc for the next session and, in a running session, set live
+# too (the running kglobalaccel would otherwise overwrite the file).
+# The behaviours KWin lacks come from Win7Nux's KWin script.
+kw --file kwinrc --group Plugins --key win7nux-keysEnabled true
+# shellcheck source=shortcuts.sh
+. "$HERE/shortcuts.sh"
+w7n_shortcuts_file
+if busctl --user status org.kde.KWin >/dev/null 2>&1; then
+    # load the KWin script now, so its actions exist when the keys are set
+    # (Scripting.start loads newly enabled scripts; reconfigure does not)
+    busctl --user call org.kde.KWin /Scripting org.kde.kwin.Scripting start >/dev/null 2>&1
+    sleep 2
+    w7n_shortcuts_live
+fi
 
 # Explorer (the Linux Explorer fork) opens folders, as in Windows 7. While it
 # is missing, KDE skips this entry and uses the next file manager. The first
@@ -148,11 +157,7 @@ if [ ! -e "$STATE_DIR/folder-handler.prev" ] && [ "$prev" != linux-explorer.desk
 ' "$prev" >"$STATE_DIR/folder-handler.prev"
 fi
 kw --file mimeapps.list --group "Default Applications" --key inode/directory linux-explorer.desktop
-# Win+E: Explorer's desktop entry claims Meta+E, which Dolphin's also does.
-# Dolphin's is turned off only when Explorer is installed.
-if [ -x /usr/local/bin/explorer ]; then
-    kw --file kglobalshortcutsrc --group services --group org.kde.dolphin.desktop --key _launch none
-fi
+# (Win+E = Explorer, and Dolphin's Meta+E off, are in lib/shortcuts.sh)
 
 # polkit / linver window rules shipped by AeroThemePlasma
 if command -v aeroshell_update_default_rules >/dev/null 2>&1; then

@@ -77,6 +77,16 @@ Gerekenler: CachyOS ya da başka bir Arch tabanlı sistem, KDE Plasma 6.6 veya �
   çizimleri Win7Nux'un). Üzerine gelince sağda kapat, boyut, seçenekler ve taşıma tutamacı çıkar;
   sağ tık menüsünde Taşı, Boyut, Opaklık ve Aracı kapat vardır. Masaüstünde sağ tık >
   pencere öğesi ekle ile eklenir.
+- **Klavye kısayolları:** Windows 7'ninkiler. Win+Yukarı ekranı kaplatır, Win+Aşağı geri yükler ya da
+  simge durumuna küçültür, Win+Shift+Yukarı pencereyi ekranın boyu kadar uzatır, Win+Shift+Sol/Sağ
+  diğer ekrana taşır. Win+M hepsini küçültür (Win+Shift+M geri getirir), Win+D masaüstünü gösterir,
+  Win+Home (Aero Shake) etkin pencere dışındakileri küçültür. Win+Space masaüstüne bakar; KWin tuşun
+  bırakıldığını görmediği için tekrar basınca biter. Win+E Bilgisayar, Win+R Çalıştır, Win+F Başlat
+  menüsünde arama, Win+Pause Sistem, Win+U erişilebilirlik ayarları, Win+P ekran seçimi, Win+Esc
+  büyüteçten çıkar. Hepsi `lib/shortcuts.sh` dosyasındaki tek tablodadır.
+- **Çalıştır:** Explorer'ın `explorer --run` kutusu Başlat düğmesinin üstünde açılır. Yazılan
+  programı, klasörü, dosyayı ya da web adresini açar; `cmd`, `control`, `taskmgr` ve `notepad` kısa
+  adlarını tanır ve geçmişi hatırlar.
 - **Küçük ayrıntılar:** cmd görünümlü *Komut İstemi* (`C:\Windows\system32\cmd.exe`), masaüstünde
   Geri Dönüşüm Kutusu, Windows tuşu Başlat menüsünü açar, Başlat menüsünde Oyunlar, Win+Tab = Flip 3D,
   Alt+Tab = Aero küçük resimler, Windows 7 animasyon hızı. Hesabının resmi yoksa Windows 7'deki gibi
@@ -190,6 +200,16 @@ Requirements: CachyOS or another Arch-based system, KDE Plasma 6.6 or newer, x86
   own artwork). On hover a strip at the right edge offers close, size, options and a drag grip; the
   right-click menu has Move, Size, Opacity and Close gadget. Add them from the desktop's widget
   gallery.
+- **Keyboard shortcuts:** Windows 7's. Win+Up maximizes, Win+Down restores or minimizes, Win+Shift+Up
+  stretches the window to the screen's height, Win+Shift+Left/Right moves it to the other monitor.
+  Win+M minimizes all windows (Win+Shift+M brings them back), Win+D shows the desktop, Win+Home (Aero
+  Shake) minimizes all but the active window. Win+Space peeks at the desktop; KWin does not see the
+  key being released, so pressing it again ends the peek. Win+E Computer, Win+R Run, Win+F Start menu
+  search, Win+Pause System, Win+U accessibility settings, Win+P display switching, Win+Esc leaves the
+  magnifier. They are all in one table in `lib/shortcuts.sh`.
+- **Run:** Explorer's `explorer --run` box opens above the Start button. It opens the program, folder,
+  file or web address typed in, knows the short names `cmd`, `control`, `taskmgr` and `notepad`, and
+  keeps a history.
 - **Details:** a cmd-style *Command Prompt* (`C:\Windows\system32\cmd.exe`), the Recycle Bin on the
   desktop, the Windows key opens the Start menu, Games in the Start menu, Win+Tab = Flip 3D,
   Alt+Tab = Aero thumbnails, Windows 7 animation speed. If your account has no picture it gets one, as

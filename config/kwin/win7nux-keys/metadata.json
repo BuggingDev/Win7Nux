@@ -1,0 +1,19 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Win7Nux"
+            }
+        ],
+        "Description": "Windows 7 window shortcuts: Win+Up, Win+Down, Win+Shift+Up, Win+M, Win+Shift+M; the Run box at the bottom left",
+        "EnabledByDefault": false,
+        "Icon": "preferences-system-windows",
+        "Id": "win7nux-keys",
+        "License": "MIT",
+        "Name": "Win7Nux Windows 7 shortcuts",
+        "Website": "https://github.com/BuggingDev/Win7Nux"
+    },
+    "X-Plasma-API": "javascript",
+    "X-Plasma-MainScript": "code/main.js"
+}

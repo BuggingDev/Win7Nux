@@ -44,8 +44,12 @@ do_files() {
     install -d -m 755 /usr/local/share/konsole /usr/local/share/applications /usr/local/share/win7nux
     install -m 644 "$repo/config/konsole/CommandPrompt.profile" "$repo/config/konsole/CommandPrompt.colorscheme" /usr/local/share/konsole/
     install -m 644 "$repo/config/win7nux-cmd.desktop" /usr/local/share/applications/
+    # Win+R (Run box), Win+Pause (System) and Win+F (Start menu search) of lib/shortcuts.sh
+    install -m 644 "$repo/config/win7nux-run.desktop" "$repo/config/win7nux-system.desktop" \
+        "$repo/config/win7nux-search.desktop" /usr/local/share/applications/
     install -m 644 "$repo/config/cmd-bashrc" /usr/local/share/win7nux/cmd-bashrc
     install -m 644 "$repo/config/win7nux-firstlogin.desktop" /etc/xdg/autostart/
+    install_keys_script "$repo"
     install_gadgets "$repo"
 
     echo "$user" >"$ST/user"
@@ -67,6 +71,16 @@ install_gadgets() { # repo
         install -m 644 "$src"/shared/*.qml "$dest/$id/contents/ui/gadget/"
         chmod -R u=rwX,go=rX "$dest/$id"
     done
+}
+
+# The KWin script with the Windows 7 window shortcuts KWin lacks (Win+Up,
+# Win+Down, Win+M...); lib/shortcuts.sh sets the keys, apply-user.sh enables it
+install_keys_script() { # repo
+    local d=/usr/local/share/kwin/scripts/win7nux-keys
+    rm -rf "$d"
+    install -d -m 755 "$d/contents/code"
+    install -m 644 "$1/config/kwin/win7nux-keys/metadata.json" "$d/"
+    install -m 644 "$1/config/kwin/win7nux-keys/contents/code/main.js" "$d/contents/code/"
 }
 
 # ------------------------------------------------------------------ gtk

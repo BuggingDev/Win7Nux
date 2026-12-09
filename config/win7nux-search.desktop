@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Search
+Name[tr]=Ara
+Comment=Open the Start menu to search for programs and files
+Comment[tr]=Program ve dosya aramak için Başlat menüsünü aç
+Exec=dbus-send --session --type=method_call --dest=org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.activateLauncherMenu
+Icon=system-search
+Terminal=false
+NoDisplay=true
+X-KDE-Shortcuts=Meta+F

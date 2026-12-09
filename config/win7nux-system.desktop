@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=System
+Name[tr]=Sistem
+Comment=Basic information about this computer, in the Control Panel
+Comment[tr]=Denetim Masası'nda bu bilgisayarla ilgili temel bilgiler
+Exec=explorer "controlpanel:///System and Security/System"
+Icon=computer
+Terminal=false
+NoDisplay=true
+X-KDE-Shortcuts=Meta+Pause

@@ -2,8 +2,7 @@
 # Win7Nux: one-time setup inside the first Windows 7 (AeroThemePlasma)
 # session. Both steps need a running Plasma session:
 #   - Windows 7 wallpaper on the new desktop
-#   - Win+Tab = Flip 3D, Alt+Tab = Aero thumbnails (set live in kglobalaccel)
-#   - Win+E = Explorer instead of Dolphin, when Explorer is installed
+#   - the Windows 7 keyboard shortcuts of shortcuts.sh, set live in kglobalaccel
 # Started from /etc/xdg/autostart; does nothing in other sessions or later.
 set -uo pipefail
 
@@ -30,35 +29,11 @@ if [ -d "$WP" ]; then
     plasma-apply-wallpaperimage "$WP" >/dev/null 2>&1 || true
 fi
 
-# Qt key codes: Alt 0x08000000, Shift 0x02000000, Meta 0x10000000, Tab 0x01000001
-ALT_TAB=150994945 ALT_SHIFT_TAB=184549377 META_TAB=285212673 META_SHIFT_TAB=318767105
-set_keys() { # action keycode...
-    local action=$1 k
-    shift
-    local args=(4 kwin "$action" KWin "$action" $#)
-    for k in "$@"; do args+=(4 "$k" 0 0 0); done
-    busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel \
-        setForeignShortcutKeys 'asa(ai)' "${args[@]}" >/dev/null 2>&1
-}
-# Free Meta+Tab first, then give it to Flip 3D.
-set_keys "Walk Through Windows" "$ALT_TAB"
-set_keys "Walk Through Windows (Reverse)" "$ALT_SHIFT_TAB"
-set_keys "Walk Through Windows Alternative" "$META_TAB"
-set_keys "Walk Through Windows Alternative (Reverse)" "$META_SHIFT_TAB"
-
-# Meta 0x10000000 + E 0x45. Dolphin's launch shortcut is freed first.
-META_E=268435525
-launch_keys() { # desktop-file friendly-name keycode...
-    local comp=$1 name=$2 k
-    shift 2
-    local args=(4 "$comp" _launch "$name" "$name" $#)
-    for k in "$@"; do args+=(4 "$k" 0 0 0); done
-    busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel         setForeignShortcutKeys 'asa(ai)' "${args[@]}" >/dev/null 2>&1
-}
-if [ -x /usr/local/bin/explorer ]; then
-    launch_keys org.kde.dolphin.desktop Dolphin
-    launch_keys linux-explorer.desktop "File Explorer" "$META_E"
-fi
+# Windows 7 keyboard shortcuts (Win+Tab = Flip 3D, Win+E = Explorer, Win+Up,
+# ...), set live in kglobalaccel: the table is in shortcuts.sh
+# shellcheck source=shortcuts.sh
+. "$(dirname "$(readlink -f "$0")")/shortcuts.sh"
+w7n_shortcuts_live
 
 mkdir -p "$STATE_DIR"
 touch "$FLAG"

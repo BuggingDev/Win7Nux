@@ -222,6 +222,10 @@ root_part() {
     rm -f /usr/local/share/konsole/CommandPrompt.profile /usr/local/share/konsole/CommandPrompt.colorscheme \
         /usr/local/share/konsole/CommandPrompt.colors
     rm -f /usr/local/share/applications/win7nux-cmd.desktop /etc/xdg/autostart/win7nux-firstlogin.desktop
+    rm -f /usr/local/share/applications/win7nux-run.desktop /usr/local/share/applications/win7nux-system.desktop \
+        /usr/local/share/applications/win7nux-search.desktop
+    # the KWin script with the Windows 7 window shortcuts (root-setup.sh files)
+    rm -rf /usr/local/share/kwin/scripts/win7nux-keys
     # the desktop gadgets (root-setup.sh files)
     rm -rf /usr/local/share/plasma/plasmoids/org.win7nux.gadget.*
     # the hidden copies of developer tools' menu entries (root-setup.sh apps)

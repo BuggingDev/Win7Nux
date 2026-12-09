@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Run
+Name[tr]=Çalıştır
+Comment=Start a program or open a folder, file or web page by typing its name
+Comment[tr]=Adını yazarak bir program başlat ya da bir klasörü, dosyayı veya web sayfasını aç
+Exec=explorer --run
+Icon=system-run
+Terminal=false
+NoDisplay=true
+StartupNotify=false
+X-KDE-Shortcuts=Meta+R

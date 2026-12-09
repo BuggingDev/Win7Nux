@@ -227,6 +227,12 @@ root_part() {
         if [ -f "$f" ] && grep -qx 'X-Win7Nux-Hidden=true' "$f"; then rm -f "$f"; fi
     done
     rm -f /etc/fonts/conf.d/50-win7nux-segoe-fallback.conf
+    # Firefox defaults (root-setup.sh firefox); the folders only if no package owns them
+    rm -f /usr/lib/firefox/browser/defaults/preferences/win7nux.js
+    for f in /usr/lib/firefox/browser/defaults/preferences /usr/lib/firefox/browser/defaults \
+        /usr/lib/firefox/browser /usr/lib/firefox; do
+        pacman -Qo "$f" >/dev/null 2>&1 || rmdir "$f" 2>/dev/null || true
+    done
     f=/usr/share/icons/default/index.theme
     if grep -qs '^Inherits=aero-drop' "$f" && ! pacman -Qo "$f" >/dev/null 2>&1; then rm -f "$f"; fi
     rm -f /usr/local/bin/win7nux

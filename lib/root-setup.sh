@@ -3,7 +3,8 @@
 #
 #   root-setup.sh files REPO_DIR USER   install Win7Nux itself (scripts, hooks, timer, cmd)
 #   root-setup.sh gtk                   Windows 7 GTK theme (Windows-7-Better)
-#   root-setup.sh extras                wallpaper package, default cursor, font fallback, apps
+#   root-setup.sh extras                wallpaper package, default cursor, font fallback, apps, firefox
+#   root-setup.sh firefox               Firefox defaults (system title bar, scrollbars, light look)
 #   root-setup.sh apps                  hide developer tools from the Start menu
 #   root-setup.sh plymouth              Windows 7 boot screen (only if Plymouth is installed)
 #   root-setup.sh sddm USER             Windows 7 login screen, default session, SDDM
@@ -88,6 +89,20 @@ do_extras() {
     install -m 644 "$W7N_PREFIX/config/50-win7nux-segoe-fallback.conf" /etc/fonts/conf.d/50-win7nux-segoe-fallback.conf
     fc-cache -s >/dev/null 2>&1 || true
     do_apps
+    do_firefox
+}
+
+# -------------------------------------------------------------- firefox
+# Firefox defaults that fit the Windows 7 desktop (config/firefox/win7nux.js):
+# system title bar (SMOD frame), Windows style scrollbars, light look. They
+# are default values, so anything set in Firefox still wins. The folder is
+# the one Arch's and CachyOS's firefox packages read; pacman never removes a
+# file it does not own, so Firefox updates keep it, and a Firefox installed
+# later finds it too.
+do_firefox() {
+    local d=/usr/lib/firefox/browser/defaults/preferences
+    install -d -m 755 "$d"
+    install -m 644 "$W7N_PREFIX/config/firefox/win7nux.js" "$d/win7nux.js"
 }
 
 # ----------------------------------------------------------------- apps
@@ -316,6 +331,7 @@ case "${1:-}" in
     gtk) do_gtk ;;
     extras) do_extras ;;
     apps) do_apps ;;
+    firefox) do_firefox ;;
     plymouth) do_plymouth ;;
     sddm) do_sddm "${2:?user}" ;;
     *) die "usage: $0 files|gtk|extras|plymouth|sddm" ;;

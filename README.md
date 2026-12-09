@@ -48,6 +48,9 @@ Gerekenler: CachyOS ya da başka bir Arch tabanlı sistem, KDE Plasma 6.6 veya �
   Microsoft'un Windows 11 deneme kalıbından alınır (AUR `ttf-ms-win11-auto`). Bu depoda hiçbir
   Microsoft dosyası yoktur.
 - **GTK uygulamaları:** Windows 7 teması ([Windows-7-Better](https://gitgud.io/Gamer95875/Windows-7-Better)).
+- **Firefox:** diğer pencerelerin Aero çerçevesi (sistem başlık çubuğu), oklu ve hep görünen Windows
+  kaydırma çubukları, açık görünüm. Bunlar yalnızca varsayılan değerlerdir: Firefox'ta değiştirdiğin
+  her şey geçerli kalır (Özelleştir > "Başlık çubuğu" dahil).
 - **Görev Yöneticisi:** Windows 7 Görev Yöneticisi'nin kopyası
   [TuxManager7](https://github.com/BuggingDev/TuxManager7) (Tux Manager'ın çatalı): aynı altı sekme,
   menüler, sütunlar, yeşil grafikler. Ctrl+Shift+Esc, görev çubuğunun ve Başlat düğmesinin sağ tık
@@ -152,6 +155,9 @@ Requirements: CachyOS or another Arch-based system, KDE Plasma 6.6 or newer, x86
   from Microsoft's Windows 11 evaluation image (AUR `ttf-ms-win11-auto`). This repository contains no
   Microsoft files.
 - **GTK apps:** the [Windows-7-Better](https://gitgud.io/Gamer95875/Windows-7-Better) theme.
+- **Firefox:** the Aero frame of every other window (system title bar), always visible Windows
+  scrollbars with arrows, the light look. These are only defaults: anything you change in Firefox
+  wins (including Customize > "Title Bar").
 - **Task Manager:** a copy of the Windows 7 Task Manager,
   [TuxManager7](https://github.com/BuggingDev/TuxManager7) (a fork of Tux Manager): the same six tabs,
   menus, columns and green graphs. Ctrl+Shift+Esc, the right-click menus of the taskbar and the Start

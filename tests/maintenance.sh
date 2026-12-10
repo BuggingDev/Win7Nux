@@ -9,7 +9,7 @@ trap 'rm -rf -- "$work"' EXIT
 export W7N_FIXTURE=$work
 export LC_ALL=C.UTF-8
 export PATH=$work/bin:$PATH
-mkdir -p "$work"/{bin,lib,state/state,sddm,etc/sddm.conf.d,usr/share/wayland-sessions,prefix}
+mkdir -p "$work"/{bin,lib,state/state,sddm,etc/sddm.conf.d,usr/share/wayland-sessions,usr/share/sddm/themes/breeze,prefix}
 
 cp "$repo/lib/common.sh" "$work/lib/"
 cat >>"$work/lib/common.sh" <<'EOF'
@@ -23,6 +23,7 @@ EOF
 for script in recovery guard build-atp; do
     sed -e "s|/etc/sddm.conf|$work/etc/sddm.conf|g" \
         -e "s|/usr/share/wayland-sessions/plasma.desktop|$work/usr/share/wayland-sessions/plasma.desktop|g" \
+        -e "s|/usr/share/sddm/themes/breeze|$work/usr/share/sddm/themes/breeze|g" \
         -e "s|/var/lib/pacman/db.lck|$work/pacman.lock|g" \
         -e 's|"/\$d/"|"\$W7N_FIXTURE/\$d/"|g' \
         -e 's%\[ -e "\$f" \] || \[ -L "\$f" \]%[ -e "$W7N_FIXTURE$f" ] || [ -L "$W7N_FIXTURE$f" ]%' \
@@ -45,7 +46,7 @@ EOF
 cat >"$work/bin/git" <<'EOF'
 #!/usr/bin/env bash
 if [ "$1" = ls-remote ]; then
-    printf '0123\trefs/heads/Plasma/6.8\n'
+    cat "$W7N_FIXTURE/branches"
     exit 0
 fi
 exit 1
@@ -69,15 +70,17 @@ auto=$work/etc/sddm.conf.d/test.conf
 last=$work/sddm/state.conf
 st=$work/state/state
 touch "$work/usr/share/wayland-sessions/plasma.desktop"
-printf '[Autologin]\nSession=aerothemeplasma.desktop\n' >"$auto"
+printf '[Autologin]\nSession=aerothemeplasma.desktop\n[Theme]\nCurrent=sddm-theme-mod\n' >"$auto"
 printf '[Last]\nSession=%s\n' "$work/usr/share/wayland-sessions/aerothemeplasma.desktop" >"$last"
 printf '%s\n' 6.8.4-1 >"$work/version"
 printf '%s\n' 6.9.0-1 >"$work/available"
+printf '0123\trefs/heads/Plasma/6.8\n' >"$work/branches"
 
 ! grep -q '^AbortOnFail' "$repo/system/10-win7nux-guard.hook"
 bash "$work/lib/guard.sh"
 test "$(read_session "$auto" Autologin)" = plasma.desktop
 test "$(read_session "$last" Last)" = "$work/usr/share/wayland-sessions/plasma.desktop"
+test "$(kreadconfig6 --file "$auto" --group Theme --key Current)" = breeze
 
 # A change to the selected login while waiting must survive restoration.
 kwriteconfig6 --file "$last" --group Last --key Session other.desktop
@@ -88,6 +91,7 @@ kwriteconfig6 --file "$last" --group Last --key Session other.desktop
 )
 test "$(read_session "$auto" Autologin)" = aerothemeplasma.desktop
 test "$(read_session "$last" Last)" = other.desktop
+test "$(kreadconfig6 --file "$auto" --group Theme --key Current)" = sddm-theme-mod
 
 previous=$work/state/previous
 mkdir -p "$previous/state" "$previous/stage/desktop/usr/share/win7nux-release-test"
@@ -105,6 +109,10 @@ cp "$previous/state/branch" "$st/branch"
 bash "$work/lib/build-atp.sh" --rollback
 test "$(cat "$work/usr/share/win7nux-release-test/build")" = 'previous working build'
 test "$(cat "$st/status")" = ok
+: >"$work/branches"
+bash "$work/lib/build-atp.sh" --force
+test "$(cat "$st/status")" = ok
+test -f "$work/usr/share/win7nux-release-test/build"
 
 printf '%s\n' 6.9.0-1 >"$work/version"
 bash "$work/lib/build-atp.sh" --hook
@@ -112,6 +120,7 @@ test "$(cat "$work/queued")" = 'start --no-block win7nux-heal.service'
 test "$(cat "$st/status")" = fallback
 test -f "$st/needs-rebuild"
 test "$(read_session "$auto" Autologin)" = plasma.desktop
+test "$(kreadconfig6 --file "$auto" --group Theme --key Current)" = breeze
 test ! -e "$work/usr/share/win7nux-release-test/build"
 if bash "$work/lib/build-atp.sh" --rollback || bash "$work/lib/build-atp.sh" --sync; then
     printf '%s\n' "An incompatible build was accepted" >&2

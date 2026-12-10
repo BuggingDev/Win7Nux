@@ -107,7 +107,7 @@ sync_addons() { # stage
 }
 
 do_addons() ( # repo stage revision
-    local repo=$1 input=$2 revision=$3 f gadget stage save
+    local repo=$1 input=$2 revision=$3 f gadget stage save changed=0
     local previous=$W7N_STATE/addons-previous
     local center_files=(usr/local/bin/win7nux-center usr/local/share/applications/win7nux-center.desktop)
     for f in "${RUN7_FILES[@]}" "${center_files[@]}"; do
@@ -136,6 +136,12 @@ do_addons() ( # repo stage revision
         )
         cat "$ST/run7-version" >"$save/revision" 2>/dev/null || echo local >"$save/revision"
     fi
+    for f in "${RUN7_FILES[@]}"; do
+        if ! cmp -s "$stage/$f" "/$f"; then changed=1; fi
+    done
+    for gadget in "$stage/$GADGETS"/org.win7nux.gadget.*/; do
+        if ! diff -qr -- "$gadget" "/$GADGETS/$(basename "$gadget")" >/dev/null 2>&1; then changed=1; fi
+    done
     if ! sync_addons "$stage"; then
         if [ -x "$save/usr/local/bin/run7" ]; then sync_addons "$save" || warn "addon restore failed"; fi
         die "could not install Run7 and the gadgets"
@@ -152,7 +158,7 @@ do_addons() ( # repo stage revision
         systemctl daemon-reload
     fi
 
-    if [ -x "$save/usr/local/bin/run7" ] && [ "$(cat "$save/revision")" != "$revision" ]; then
+    if [ "$changed" = 1 ] && [ -x "$save/usr/local/bin/run7" ] && [ "$(cat "$save/revision")" != "$revision" ]; then
         rm -rf -- "$previous"
         mv -- "$save" "$previous"
     fi

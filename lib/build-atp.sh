@@ -538,6 +538,10 @@ if [ "$MODE" = --sync ]; then
         die "$(t 'A compatible Aero build is pending. Use win7nux rebuild to retry.' 'Uyumlu Aero derlemesi bekleniyor. Yeniden denemek için win7nux rebuild komutunu kullan.')"
     fi
 elif [ "$SUPPORTED" = 0 ]; then
+    if [ "$OLD_FP" = "$FP" ] && [ "$(cat "$ST/status" 2>/dev/null || true)" = ok ]; then
+        msg "$(t 'The installed Aero build still matches KDE and Qt.' 'Kurulu Aero derlemesi KDE ve Qt ile uyumlu.')"
+        exit 0
+    fi
     touch "$ST/needs-rebuild"
     echo fallback >"$ST/status"
     if [ "$OLD_FP" != "$FP" ]; then stock_desktop; fi

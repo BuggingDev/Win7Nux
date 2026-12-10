@@ -20,6 +20,8 @@ jobs:
           pacman -Syu --needed --noconfirm git cmake ninja gcc pkgconf wayland wayland-protocols \
             plasma-wayland-protocols libxkbcommon cairo pango glib2 curl json-glib dbus rsync \
             qt6-base qt6-declarative kconfig
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - name: Check installation, native recovery, Run7 and gadget scripts
         run: bash tests/release.sh

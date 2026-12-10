@@ -3,8 +3,8 @@
     "KPlugin": {
         "Authors": [ { "Name": "Win7Nux" } ],
         "Category": "Multimedia",
-        "Description": "Windows Media Player 12's Now Playing view as a desktop gadget, any size: what is playing, its lyrics and its controls",
-        "Description[tr]": "Windows Media Player 12'nin Şimdi Yürütülüyor görünümü masaüstü aracı olarak, istenen boyutta: çalan parça, sözleri ve denetimleri",
+        "Description": "The cover of what is playing, Previous, Play/Pause and Next, and its lyrics, in Windows Media Player 12's colours, any size",
+        "Description[tr]": "Çalan parçanın kapağı, Önceki, Oynat/Duraklat, Sonraki ve sözleri, Windows Media Player 12 renklerinde, istenen boyutta",
         "Icon": "multimedia-player",
         "Id": "org.win7nux.gadget.mediaplayer",
         "License": "MIT",

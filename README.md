@@ -260,11 +260,10 @@ Requirements: CachyOS or another Arch-based system, KDE Plasma 6.6 or newer, x86
   drag grip; the right-click menu has Move, Size, Opacity and Close gadget. A gadget is moved by
   dragging it anywhere, its buttons included. Personalize has a Desktop Gadgets page: double-click a
   gadget there to add it to the top right of the screen, and set the size, opacity and options of
-  those on the desktop. The Media Player is Windows Media Player 12's Now Playing view for what any
-  MPRIS player plays (music players, browsers): the title, the cover, the line of the lyrics being
-  sung, the seek bar, and the time, Shuffle, Repeat, Stop, Previous, Play/Pause, Next, Mute, the
-  volume and Full screen. Drag its lower right corner to give it any size (or pick Small, Medium or
-  Large in Personalize); a narrow one leaves out the less needed buttons. The lyrics are time-synced
+  those on the desktop. The Media Player shows what any MPRIS player plays (music players,
+  browsers): the cover, Previous, Play/Pause and Next and the line of the lyrics being sung, in
+  Windows Media Player 12's Now Playing colours. Drag its lower right corner to give it any size (or
+  pick Small, Medium or Large in Personalize); everything grows with it. The lyrics are time-synced
   lyrics from LRCLIB (lrclib.net): the gadget sends it the title, artist, album and length of each
   track to find them. The gadget's options or the Personalize page turn this off.
 - **Keyboard shortcuts:** Windows 7's. Win+Up maximizes, Win+Down restores or minimizes, Win+Shift+Up

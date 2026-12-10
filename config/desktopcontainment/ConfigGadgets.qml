@@ -201,27 +201,26 @@ Item {
         Dial { x: 0; y: cpup.height * 0.12; width: cpup.width * 0.64; value: 0.3 }
         Dial { x: cpup.width * 0.55; y: cpup.height * 0.34; width: cpup.width * 0.45; value: 0.62 }
     }
-    component MediaPreview: Item { // Media Player's Now Playing view in small
+    component MediaPreview: Item { // the cover, Previous / Play / Next, the words
         id: mp
-        readonly property real pw: Math.min(width, height * 4 / 3)
-        readonly property real k: pw / 360        // the gadget's design pixels
+        readonly property real k: Math.min(width / 210, height / 270)   // the gadget's design pixels
         Rectangle {
             id: view
             x: (mp.width - width) / 2; y: (mp.height - height) / 2
-            width: mp.pw; height: mp.pw * 0.75
-            radius: 6 * mp.k + 1
+            width: 210 * mp.k; height: 270 * mp.k
+            radius: 7 * mp.k + 1
             border.color: "#000000"; border.width: 1
             gradient: Gradient {
-                GradientStop { position: 0.0; color: "#010204" }
-                GradientStop { position: 0.2; color: "#071624" }
-                GradientStop { position: 0.42; color: "#143a58" }
-                GradientStop { position: 0.62; color: "#0c2440" }
-                GradientStop { position: 0.8; color: "#020509" }
-                GradientStop { position: 1.0; color: "#010204" }
+                GradientStop { position: 0.0; color: "#061626" }
+                GradientStop { position: 0.2; color: "#123a5e" }
+                GradientStop { position: 0.34; color: "#1f5d8e" }
+                GradientStop { position: 0.56; color: "#144171" }
+                GradientStop { position: 0.76; color: "#081d33" }
+                GradientStop { position: 1.0; color: "#040c18" }
             }
-            Rectangle { // the note's frame
-                x: (view.width - width) / 2; y: 30 * mp.k
-                width: 130 * mp.k; height: width
+            Rectangle { // the cover: the glass note's frame
+                x: (view.width - width) / 2; y: 12 * mp.k
+                width: 168 * mp.k; height: width
                 border.color: "#a8bcd0dc"; border.width: 1
                 gradient: Gradient {
                     GradientStop { position: 0; color: "#7c5c82a6" }
@@ -231,22 +230,16 @@ Item {
                     anchors.centerIn: parent
                     text: "♪"
                     color: "#e6eef8"
-                    font.pixelSize: parent.height * 0.75
+                    font.pixelSize: parent.height * 0.8
                 }
             }
-            Rectangle { // seek bar
-                x: 8 * mp.k; y: 214 * mp.k
-                width: view.width - 16 * mp.k; height: Math.max(1, 5 * mp.k)
-                color: "#40464c"
-                Rectangle { width: parent.width * 0.35; height: parent.height; color: "#3a7ccc" }
+            Rectangle { // Previous and Next
+                x: (view.width - width) / 2; y: 197 * mp.k
+                width: 98 * mp.k; height: 20 * mp.k; radius: 4 * mp.k
+                color: "#3c3f43"; border.color: "#70767c"; border.width: 1
             }
-            Rectangle { // capsule
-                x: (view.width - width) / 2; y: 233 * mp.k
-                width: 280 * mp.k; height: 26 * mp.k; radius: height / 2
-                color: "#3c3f43"; border.color: "#61676d"; border.width: 1
-            }
-            Rectangle { // orb
-                x: (view.width - width) / 2; y: 229 * mp.k
+            Rectangle { // the orb
+                x: (view.width - width) / 2; y: 190 * mp.k
                 width: 34 * mp.k; height: width; radius: width / 2
                 border.color: "#7c838a"; border.width: 1
                 gradient: Gradient {
@@ -255,6 +248,11 @@ Item {
                     GradientStop { position: 0.52; color: "#123a78" }
                     GradientStop { position: 1; color: "#1585cf" }
                 }
+            }
+            Rectangle { // the words
+                x: (view.width - width) / 2; y: 236 * mp.k
+                width: 130 * mp.k; height: Math.max(1, 8 * mp.k); radius: height / 2
+                color: "#d0ffffff"
             }
         }
     }
@@ -324,7 +322,7 @@ Item {
 
     readonly property var opacities: [20, 40, 60, 80, 100]
     // a resizable gadget's sizes, in gadget pixels (panelWidth x panelHeight)
-    readonly property var panelSizes: [[i18n("Small"), 280, 210], [i18n("Medium"), 360, 270], [i18n("Large"), 480, 360]]
+    readonly property var panelSizes: [[i18n("Small"), 170, 220], [i18n("Medium"), 210, 270], [i18n("Large"), 300, 385]]
 
     ColumnLayout {
         id: column

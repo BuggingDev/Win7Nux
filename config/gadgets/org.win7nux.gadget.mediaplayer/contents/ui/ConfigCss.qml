@@ -61,7 +61,7 @@ KCM.SimpleKCM {
                 ".mp-lyrics: display (the panel)",
                 ".mp-lyric, .mp-lyric-now: color, font-family, font-size, font-weight, font-style, text-align, opacity",
                 ".mp-zoom: color, font-size, display (A- and A+)",
-                ".mp-chevron: color, display",
+                ".mp-chevron: color, display (lyrics button)",
                 ":root { --name: value } then var(--name)",
                 "Colours: #rgb, #rrggbb, #rrggbbaa, rgb(), rgba(), names. Comments: /* */. Other selectors are ignored."
             ].join("\n")

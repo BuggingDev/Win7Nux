@@ -9,6 +9,7 @@ import org.kde.kcmutils as KCM
 KCM.SimpleKCM {
     property alias cfg_coverClick: coverClickBox.currentIndex
     property alias cfg_collapsed: coverOnlyBox.checked
+    property alias cfg_autoHideIdle: idleHideBox.checked
     property alias cfg_animSpeed: animSlider.value
     property alias cfg_tooltips: tooltipsBox.checked
     property alias cfg_lightest: lightestBox.checked
@@ -28,6 +29,11 @@ KCM.SimpleKCM {
             id: coverOnlyBox
             Kirigami.FormData.label: i18n("Now:")
             text: i18n("Show only the cover (the layout folded away)")
+        }
+        QQC2.CheckBox {
+            id: idleHideBox
+            Kirigami.FormData.label: i18n("Desktop:")
+            text: i18n("Hide at the nearest edge while paused or idle")
         }
 
         Kirigami.Separator {

@@ -1,37 +1,7 @@
 /*
-    Win7Nux Media Player gadget: a glass card in Windows Media Player's blue,
-    with the cover of what is playing at the top, its title and its artist
-    under it, the position and the length with a bar, Previous, Play/Pause and
-    Next, and four lines of the lyrics at the foot, the line being sung
-    highlighted. Drawn in QML, with no Media Player artwork.
-
-    Its size is free: drag any edge or corner (unless the gadget is locked).
-    The layout keeps its proportions and sits in the middle of the room it is
-    given. Click the cover to shrink the gadget to the cover alone; click it
-    again to bring the layout back (the settings say what a click does).
-
-    The player followed is the one Plasma's media controls follow (MPRIS):
-    the one playing, else the last used. Its window opens from the menu.
-
-    Lyrics: time-synced lyrics from LRCLIB (lrclib.net, free, no account), asked
-    for with the track's title, artist, album and length, once per track, and
-    remembered while Plasma runs. Their timings are stretched to the length of
-    the version playing, so another source of the same song stays in step. Where
-    there are no synced lyrics the panel folds away. The chevron opens and folds
-    the panel (lyricsOpen); A- and A+ size its lines (lyricScale). The card's
-    height, the panel and the scroll of the lines animate.
-
-    Settings: the wrench on the strip, or Options in the menu: the look, the bar, the
-    lyrics, the behaviour, and the custom CSS (mpcss.js), whose rules for the parts win
-    over the settings. Each one is read live. The buttons and the frame are drawn in the
-    art, so they keep their look unless a rule or a setting says otherwise.
-
-    Cost, kept light: the only thing polled is the player's position, read once
-    a second while a track plays (one D-Bus call). The next lyric line is waited
-    for with one single-shot timer, and only while the lyrics are open. Only the
-    lines near the one sung move; the rest are out of sight and are set at once.
-    Lightest (Behaviour) also turns off the motion, glows, shine and tooltips.
-
+    Win7Nux Media Player: an Aero card for the current MPRIS player.
+    The lyrics pane follows LRCLIB word or line timings and supports
+    scrolling and seeking. All sizes scale with the existing gadget presets.
     SPDX-License-Identifier: MIT
 */
 import QtQuick
@@ -42,6 +12,7 @@ import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.private.mpris as Mpris
 import "gadget" as Gadget
 import "mpcss.js" as Css
+import "lyrics.js" as Lyrics
 
 PlasmoidItem {
     id: root
@@ -50,14 +21,17 @@ PlasmoidItem {
 
     Mpris.Mpris2Model { id: mpris }
     readonly property var player: mpris.currentPlayer
-    readonly property bool playing: !!player && player.playbackStatus === Mpris.PlaybackStatus.Playing
+    readonly property bool canSeek: !!player && !!player.canSeek
+    readonly property int playbackStatus: player ? player.playbackStatus : Mpris.PlaybackStatus.Stopped
+    readonly property bool playing: playbackStatus === Mpris.PlaybackStatus.Playing
     readonly property string track: player ? player.track : ""
     readonly property string artist: player ? player.artist : ""
     readonly property string album: player ? player.album : ""
+    readonly property string playbackTrackKey: track ? JSON.stringify([track, artist, album]) : ""
     readonly property real length: player ? player.length : 0      // µs
+    readonly property real rate: player && player.rate > 0 ? player.rate : 1
+    readonly property bool tracking: fullRepresentationItem?.playbackVisible ?? false
     readonly property string art: player ? player.artUrl : ""
-    readonly property string nowPlaying: track && artist ? track + " – " + artist
-                                                         : (track || (player ? player.identity : ""))
     // ------------------------------------------------------------ settings
     // The settings page (contents/config) sets these. Each is read live, so a change shows
     // at once; the defaults are the look as drawn (main.xml).
@@ -67,12 +41,10 @@ PlasmoidItem {
     readonly property string fontName: Plasmoid.configuration.fontFamily
     readonly property bool showLyrics: Plasmoid.configuration.showLyrics
     readonly property int lyricDelay: Plasmoid.configuration.lyricDelay     // ms: + shows the lines later
+    readonly property string metadataAlignName: ["center", "left", "right"][Plasmoid.configuration.metadataAlign] ?? "center"
     // the lines' place: centred, left or right (a rule for .mp-lyric may set its own)
     readonly property string lyricAlignName: Plasmoid.configuration.lyricAlign === 1 ? "left"
                                            : Plasmoid.configuration.lyricAlign === 2 ? "right" : "center"
-    readonly property int lyricOrigin: Plasmoid.configuration.lyricAlign === 1 ? Item.Left
-                                     : Plasmoid.configuration.lyricAlign === 2 ? Item.Right
-                                     : Item.Center
     // the orb's glow: Windows Media Player's own, or a light of the chosen bar colour
     readonly property color glowColour: Plasmoid.configuration.wmpBar ? "#7fe0ff"
                                       : Qt.lighter(Plasmoid.configuration.barColour, 1.3)
@@ -105,27 +77,54 @@ PlasmoidItem {
     }
     readonly property var barSpec: Css.fill(sheet, ["mp-bar"],
                                            { stops: barStyleStops(), vertical: Plasmoid.configuration.barStyle !== 2 })
-    // a live groove: the setting, or a rule that gives .mp-track a background
-    readonly property bool grooveOn: Plasmoid.configuration.barGroove
-                                     || cssHas(["mp-track"], "background-color") || cssHas(["mp-track"], "background")
+    function glassTone(colour) {
+        const tint = Plasmoid.configuration.glassTintColour;
+        return Qt.tint(colour, Qt.rgba(tint.r, tint.g, tint.b, Plasmoid.configuration.glassTint / 100));
+    }
 
     // ------------------------------------------------------------- position
     // The player's last report, carried on by the clock while it plays
+    property var basePlayer: null
+    property string baseTrackKey: ""
     property real basePos: 0            // µs
     property real baseAt: 0             // ms since the epoch
     property bool baseRunning: false
+    property real baseRate: 1
     property real shownPos: 0           // µs: what the labels and the bar show
     readonly property real fraction: length > 0 ? Math.min(1, shownPos / length) : 0
     function positionNow() {
-        return baseRunning ? basePos + (Date.now() - baseAt) * 1000 * (player && player.rate > 0 ? player.rate : 1)
-                           : basePos;
+        if (!player || playbackStatus === Mpris.PlaybackStatus.Stopped
+            || player !== basePlayer || playbackTrackKey !== baseTrackKey)
+            return 0;
+        const elapsed = baseRunning ? Math.max(0, Date.now() - baseAt) * 1000 * baseRate : 0;
+        const pos = Math.max(0, basePos + elapsed);
+        return length > 0 ? Math.min(length, pos) : pos;
     }
     function rebase(pos) {
-        basePos = pos;
+        basePlayer = player;
+        baseTrackKey = playbackTrackKey;
+        basePos = playbackStatus !== Mpris.PlaybackStatus.Stopped && Number.isFinite(pos) ? Math.max(0, pos) : 0;
         baseAt = Date.now();
         baseRunning = playing;
-        shownPos = pos;
+        baseRate = rate;
+        shownPos = positionNow();
         syncLine();
+    }
+    function pollPosition() {
+        if (tracking && player)
+            player.updatePosition();
+    }
+    function refreshPlayback() {
+        rebase(player && player !== basePlayer ? player.position : positionNow());
+        pollPosition();
+    }
+    function togglePlayback() {
+        if (!player)
+            return;
+        if (playing && player.canPause)
+            player.Pause();
+        else if (!playing && player.canPlay)
+            player.Play();
     }
     function timeText(us) {
         const s = Math.max(0, Math.floor(us / 1000000));
@@ -133,74 +132,115 @@ PlasmoidItem {
     }
     Connections {
         target: root.player
-        ignoreUnknownSignals: true
-        function onPositionChanged() { root.rebase(root.player.position); }
+        function onPositionChanged() {
+            if (root.player)
+                root.rebase(root.player.position);
+        }
     }
-    onPlayerChanged: rebase(player ? player.position : 0)
-    onPlayingChanged: {
-        rebase(positionNow());
-        if (player)
-            player.updatePosition();
+    onPlayerChanged: Qt.callLater(refreshPlayback)
+    onPlaybackTrackKeyChanged: Qt.callLater(refreshPlayback)
+    onPlaybackStatusChanged: Qt.callLater(refreshPlayback)
+    onRateChanged: Qt.callLater(refreshPlayback)
+    onTrackingChanged: {
+        if (tracking) {
+            shownPos = positionNow();
+            pollPosition();
+        }
+        syncLine();
     }
-    // The player's position is read once a second while a track plays. A seek
-    // or a stall made in the player is caught within a second, so the lyric
-    // line is set from where the audio really is. That one D-Bus read is all
-    // that ticks here; the labels follow it (rebase), and the next lyric line
-    // is waited for with lineTimer
     Timer {
         id: positionClock
-        interval: 1000
+        interval: 250
         repeat: true
-        running: root.playing
-        onTriggered: if (root.player) root.player.updatePosition()
+        running: root.tracking && root.playing
+        property int ticks: 0
+        onRunningChanged: ticks = 0
+        onTriggered: {
+            root.shownPos = root.positionNow();
+            if (++ticks * interval >= 6000) {
+                ticks = 0;
+                root.pollPosition();
+            }
+        }
     }
 
     // --------------------------------------------------------------- lyrics
     readonly property string lrclib: "https://lrclib.net/api/"
-    property var lines: []              // [{t: ms, text}], in time order
-    property int line: -1               // the one being sung
-    property bool lyricsPending: false  // asked of LRCLIB, not answered yet
+    readonly property string lyricTrackKey: track ? JSON.stringify([track, artist, album, Math.round(length / 1000000)]) : ""
+    readonly property bool lyricsPermitted: showLyrics && cssOn(["mp-lyrics"])
+    readonly property bool lyricsEnabled: lyricsPermitted && Plasmoid.configuration.lyricsOpen
+    readonly property bool lyricsWanted: lyricsEnabled && lyricTrackKey !== ""
+    readonly property bool fetchLyrics: tracking && lyricsWanted
+    readonly property bool syncedLyrics: lyricsPhase === "line" || lyricsPhase === "word"
+    property var lines: []
+    property int line: -1
+    property int lyricWord: -1
+    property bool lyricFollowing: true
+    property string lyricsPhase: "idle"
     property string lyricsKey: ""
-    property var cache: ({})            // lyricsKey -> lines
+    property var cache: ({})
+    property var cachedKeys: []
     property var lyricsRequest: null
+    property real lyricT: lyricsWanted ? 1 : 0
+    Behavior on lyricT { NumberAnimation { duration: 320 * root.animK; easing.type: Easing.InOutCubic } }
+    readonly property real lyricZoom: Plasmoid.configuration.lyricScale
+
+    function setLyricScale(value) {
+        Plasmoid.configuration.lyricScale = Math.round(Math.max(0.7, Math.min(1.6, value)) * 10) / 10;
+    }
+
+    function toggleLyrics() {
+        Plasmoid.configuration.lyricsOpen = !Plasmoid.configuration.lyricsOpen;
+    }
+
+    function retryLyrics() {
+        if (!fetchLyrics || lyricsPhase === "loading")
+            return;
+        delete cache[lyricsKey];
+        const index = cachedKeys.indexOf(lyricsKey);
+        if (index >= 0)
+            cachedKeys.splice(index, 1);
+        lyricsKey = "";
+        lookUpLyrics();
+    }
+
+    onLyricTrackKeyChanged: {
+        if (lyricsKey !== lyricTrackKey) {
+            lyricsDeadline.stop();
+            cancelLyricsRequest();
+            lyricsKey = "";
+            showLyricsResult({ mode: "idle", lines: [] });
+        }
+        lyricFollowing = true;
+        Qt.callLater(lookUpLyrics);
+    }
+    onFetchLyricsChanged: Qt.callLater(lookUpLyrics)
+    Component.onDestruction: cancelLyricsRequest()
+
     Timer {
         id: lyricsDeadline
         interval: 8000
         onTriggered: {
             root.cancelLyricsRequest();
-            root.lyricsPending = false;
+            root.lyricsPhase = "error";
         }
     }
-    // The panel under the layout: open while there are lyrics (or while they are asked
-    // for), folded away otherwise or by the chevron. lyricT goes 0 -> 1 with the card's
-    // height; lyricZoom is the lines' size. Both animate.
-    readonly property bool lyricsAvailable: showLyrics && cssOn(["mp-lyrics"]) && (lines.length > 0 || lyricsPending)
-    readonly property bool lyricsWanted: Plasmoid.configuration.lyricsOpen && lyricsAvailable
-    property real lyricT: lyricsWanted ? 1 : 0
-    Behavior on lyricT { NumberAnimation { duration: 340 * root.animK; easing.type: Easing.InOutCubic } }
-    property real lyricZoom: Plasmoid.configuration.lyricScale
-    Behavior on lyricZoom { NumberAnimation { duration: 240 * root.animK; easing.type: Easing.OutCubic } }
-    function setLyricScale(v) {
-        Plasmoid.configuration.lyricScale = Math.round(Math.max(0.7, Math.min(1.6, v)) * 10) / 10;
+
+    function showLyricsResult(data) {
+        lyricsPhase = data.mode;
+        lines = data.lines;
+        syncLine();
     }
 
-    onTrackChanged: Qt.callLater(lookUpLyrics)
-    onArtistChanged: Qt.callLater(lookUpLyrics)
-    onAlbumChanged: Qt.callLater(lookUpLyrics)
-    onLengthChanged: Qt.callLater(lookUpLyrics)
-    onShowLyricsChanged: Qt.callLater(lookUpLyrics)
-
     function lookUpLyrics() {
-        const exact = length / 1000000;   // seconds, as the player has them
-        const secs = Math.round(exact);
-        const key = track ? [artist, track, album, secs].join("\n") : "";
-        if (!showLyrics) {              // off: nothing asked, nothing shown; a later look-up starts afresh
+        const key = lyricTrackKey;
+        if (!fetchLyrics) {
             lyricsDeadline.stop();
             cancelLyricsRequest();
-            lyricsKey = "";
-            lines = [];
-            line = -1;
-            lyricsPending = false;
+            if (lyricsPhase === "loading" || key !== lyricsKey) {
+                lyricsKey = "";
+                showLyricsResult({ mode: "idle", lines: [] });
+            }
             return;
         }
         if (key === lyricsKey)
@@ -208,172 +248,144 @@ PlasmoidItem {
         lyricsDeadline.stop();
         cancelLyricsRequest();
         lyricsKey = key;
-        lines = [];
-        line = -1;
-        lyricsPending = false;
-        if (player)
-            player.updatePosition();    // another track: most likely back at the start
-        if (!key)
-            return;
         if (key in cache) {
-            lines = cache[key];
-            syncLine();
+            showLyricsResult(cache[key]);
             return;
         }
-        lyricsPending = true;           // the panel stays open while LRCLIB is asked
+        showLyricsResult({ mode: "loading", lines: [] });
         lyricsDeadline.restart();
-        const found = (synced, duration) => {
-            if (key !== lyricsKey)
-                return;                 // another track by now
+        const seconds = length / 1000000;
+        const found = (record, failed) => {
+            if (!fetchLyrics || key !== lyricTrackKey || key !== lyricsKey)
+                return;
             lyricsDeadline.stop();
-            cache[key] = synced ? parseLrc(synced, timeScale(exact, duration)) : [];
-            lines = cache[key];
-            lyricsPending = false;
-            syncLine();
+            const result = Lyrics.decode(record, seconds);
+            if (result.mode === "missing" && failed)
+                result.mode = "error";
+            else {
+                if (cachedKeys.length >= 24)
+                    delete cache[cachedKeys.shift()];
+                cache[key] = result;
+                cachedKeys.push(key);
+            }
+            showLyricsResult(result);
         };
-        // A browser's title is often "Artist - Title (Official Video)", with
-        // the channel as the artist
-        let t = track, a = artist;
-        const dash = t.indexOf(" - ");
-        if (dash > 0 && !album) {
-            a = t.slice(0, dash);
-            t = t.slice(dash + 3);
+
+        // Browsers often expose "Artist - Track (Official Video)" as the title.
+        let title = track, performer = artist;
+        const separator = title.indexOf(" - ");
+        if (separator > 0 && !album) {
+            performer = title.slice(0, separator);
+            title = title.slice(separator + 3);
         }
-        t = tidy(t);
-        a = tidy(a);
-        const done = best => found(best ? best.lyrics : "", best ? best.duration : 0);
-        const search = () => {
-            getJson(lrclib + "search?track_name=" + encodeURIComponent(t)
-                    + (a ? "&artist_name=" + encodeURIComponent(a) : ""), list => {
-                const best = pick(list, secs);
-                if (best || !a)
-                    done(best);
-                else
-                    getJson(lrclib + "search?q=" + encodeURIComponent(t + " " + a), list2 => done(pick(list2, secs)));
+        title = Lyrics.tidy(title) || track;
+        performer = Lyrics.tidy(performer);
+        const search = fallback => {
+            const encodedTitle = encodeURIComponent(title);
+            const encodedArtist = performer ? "&artist_name=" + encodeURIComponent(performer) : "";
+            getJson(lrclib + "search?track_name=" + encodedTitle + encodedArtist, (records, status) => {
+                const match = Lyrics.bestMatch(records, title, performer, album, seconds);
+                const best = Lyrics.quality(match) > Lyrics.quality(fallback) ? match : fallback;
+                if (Lyrics.quality(best) >= 2 || !performer) {
+                    found(best, status !== 200);
+                } else {
+                    getJson(lrclib + "search?q=" + encodeURIComponent(title + " " + performer), (more, fallbackStatus) => {
+                        const retry = Lyrics.bestMatch(more, title, performer, album, seconds);
+                        found(Lyrics.quality(retry) > Lyrics.quality(best) ? retry : best,
+                              status !== 200 || fallbackStatus !== 200);
+                    });
+                }
             });
         };
-        // the exact tags first, as music players give them
-        if (album && secs > 0 && artist) {
+        if (album && seconds > 0 && artist) {
             getJson(lrclib + "get?track_name=" + encodeURIComponent(track) + "&artist_name=" + encodeURIComponent(artist)
-                    + "&album_name=" + encodeURIComponent(album) + "&duration=" + secs, hit => {
-                if (hit && hit.syncedLyrics)
-                    found(hit.syncedLyrics, hit.duration || 0);
+                    + "&album_name=" + encodeURIComponent(album) + "&duration=" + Math.round(seconds), hit => {
+                if (hit?.instrumental || Lyrics.quality(hit) >= 2)
+                    found(hit, false);
                 else
-                    search();
+                    search(hit);
             });
         } else {
-            search();
+            search(null);
         }
     }
-    // without "(Official Video)", "[Lyrics]", "(feat. ...)" and the like
-    function tidy(s) {
-        return s.replace(/\s*[\(\[][^\)\]]*[\)\]]/g, "")
-                .replace(/\s+(official|lyrics?|audio|video|hd|4k)\b.*$/i, "")
-                .replace(/\s*[-|]\s*$/, "")       // a separator left at the end
-                .trim();
-    }
-    // of the results with synced lyrics, the closest in length
-    function pick(list, secs) {
-        if (!Array.isArray(list))
-            return null;
-        let best = null;
-        for (const r of list) {
-            if (!r || !r.syncedLyrics)
-                continue;
-            const off = secs > 0 && r.duration ? Math.abs(r.duration - secs) : 0;
-            if (off > 8)
-                continue;
-            if (!best || off < best.off)
-                best = { off: off, lyrics: r.syncedLyrics, duration: r.duration || 0 };
-        }
-        return best;
-    }
+
     function cancelLyricsRequest() {
         const xhr = lyricsRequest;
         lyricsRequest = null;
         if (xhr)
             xhr.abort();
     }
+
     function getJson(url, done) {
         const xhr = new XMLHttpRequest();
+        const key = lyricTrackKey;
         lyricsRequest = xhr;
         xhr.onreadystatechange = () => {
             if (xhr !== lyricsRequest || xhr.readyState !== XMLHttpRequest.DONE)
                 return;
             lyricsRequest = null;
-            let json = null;
-            if (xhr.status === 200) {
-                try { json = JSON.parse(xhr.responseText); } catch (e) { json = null; }
+            if (!fetchLyrics || key !== lyricTrackKey)
+                return;
+            let data = null;
+            if (xhr.status === 200 && xhr.responseText.length <= 4 * 1024 * 1024) {
+                try { data = JSON.parse(xhr.responseText); } catch (e) {}
             }
-            done(json);
+            done(data, xhr.status === 200 && data === null ? 0 : xhr.status);
         };
         xhr.open("GET", url);
-        // LRCLIB asks its clients to say who they are
-        xhr.setRequestHeader("Lrclib-Client", "MediaPlayerGadget/1.0");
+        xhr.setRequestHeader("Lrclib-Client", "Win7Nux Media Player/2.0");
         xhr.send();
     }
-    // LRCLIB's timings follow the version they were written for. A track that
-    // runs a little longer or shorter (another master, another source) has its
-    // timings stretched to its own length, so the lines stay with the singing
-    // instead of sliding a second or two. Only small differences are stretched;
-    // a fixed lead-in difference cannot be known from here.
-    function timeScale(exact, duration) {
-        if (!(exact > 0) || !(duration > 0))
-            return 1;
-        const k = exact / duration;
-        return Math.abs(k - 1) <= 0.1 ? k : 1;
+
+    function seekTo(position) {
+        if (!canSeek || !isFinite(position))
+            return;
+        const target = Math.round(Math.max(0, length > 0 ? Math.min(length, position) : position));
+        player.position = target;
+        rebase(target);
+        pollPosition();
     }
-    // "[01:02.34][02:10.00] words" lines, in time order, stretched by scale
-    function parseLrc(text, scale) {
-        const out = [];
-        const stamp = /\[(\d+):(\d+(?:\.\d+)?)\]/g;
-        for (const raw of text.split(/\r?\n/)) {
-            const times = [];
-            let m, end = 0;
-            stamp.lastIndex = 0;
-            while ((m = stamp.exec(raw)) !== null && m.index === end) {
-                times.push((parseInt(m[1]) * 60 + parseFloat(m[2])) * 1000);
-                end = stamp.lastIndex;
-            }
-            const words = raw.slice(end).trim();
-            for (const t of times)
-                out.push({ t: t * scale, text: words });
-        }
-        out.sort((x, y) => x.t - y.t);
-        return out;
+
+    function seekLyric(index) {
+        const lyric = lines[index];
+        if (!canSeek || !syncedLyrics || !lyric || !lyric.text)
+            return;
+        lyricFollowing = true;
+        seekTo(Math.ceil(lyric.t * 1000) + lyricDelay * 1000);
     }
+
     function syncLine() {
-        if (!player || lines.length === 0) {
+        if (!lyricsWanted || !player || !syncedLyrics || !lines.length) {
             line = -1;
+            lyricWord = -1;
             lineTimer.stop();
             return;
         }
-        // the timing offset: lyricDelay ms moves the lines later
-        const now = positionNow() / 1000 + 200 - lyricDelay;     // a line shows a moment before it is sung
-        let lo = 0, hi = lines.length - 1, at = -1;
-        while (lo <= hi) {
-            const mid = (lo + hi) >> 1;
-            if (lines[mid].t <= now) {
-                at = mid;
-                lo = mid + 1;
-            } else {
-                hi = mid - 1;
-            }
+        if (!tracking) {
+            lineTimer.stop();
+            return;
         }
-        line = at;
-        // the next line falls due at its time: it is waited for, not polled for
-        if (playing && lyricsWanted && at + 1 < lines.length) {
-            lineTimer.interval = Math.max(20, Math.ceil(lines[at + 1].t - now) + 10);
+        const now = (positionNow() - lyricDelay * 1000) / 1000;
+        line = Lyrics.indexAt(lines, now);
+        const words = line >= 0 && lyricFollowing ? lines[line].words : [];
+        lyricWord = Lyrics.indexAt(words, now);
+
+        const nextLine = lines[line + 1]?.t ?? Infinity;
+        const nextWord = words[lyricWord + 1]?.t ?? Infinity;
+        const nextCue = Math.min(nextLine, nextWord);
+        if (playing && isFinite(nextCue) && (length <= 0 || (nextCue + lyricDelay) * 1000 <= length)) {
+            lineTimer.interval = Math.max(16, Math.min(2147483647, Math.ceil((nextCue - now) / rate)));
             lineTimer.restart();
         } else {
             lineTimer.stop();
         }
     }
     onLyricDelayChanged: syncLine()
+    onLyricFollowingChanged: syncLine()
     onLyricsWantedChanged: syncLine()
     Timer {
         id: lineTimer
-        repeat: false
         onTriggered: root.syncLine()
     }
 
@@ -396,13 +408,34 @@ PlasmoidItem {
         hasOptions: true
         resizable: true
         collapsible: true
+        readonly property bool edgeHidden: edgeDock.tuckedAway
+        readonly property bool playbackVisible: frame.visible && !frame.collapsed && !frame.edgeHidden
+            && frame.Window.visibility !== Window.Hidden && frame.Window.visibility !== Window.Minimized
+        enabled: !edgeDock.parked && edgeDock.progress === 0
+        transform: Translate { x: edgeDock.offsetX; y: edgeDock.offsetY }
+
+        EdgeAutoHide {
+            id: edgeDock
+            gadget: frame
+            idle: Plasmoid.configuration.autoHideIdle && !root.playing
+            interacting: frame.hovered
+            unit: frame.u
+            duration: Math.round(300 * root.animK)
+            tooltips: root.tips
+        }
         minimumBodySize: Qt.size(144, 240)
         maximumBodySize: Qt.size(1000, 1300)
-        // the box is the drawing, scaled as a whole: 240 wide, and 403.33 tall with the
-        // lyrics open or 312.2 folded away (see GadgetFrame: panelHeight is the scale);
-        // in between, the card grows and shrinks with lyricT
+        // Keep the saved size and presets on their original scale.
         design: Qt.size(240, 403.33)
-        designHeightNow: 312.2 + 91.13 * root.lyricT
+        readonly property bool hasLyricsButton: root.lyricsPermitted && root.track !== "" && root.cssOn(["mp-chevron"])
+        readonly property real coverSize: root.cssOn(["mp-cover"])
+            ? ([160, 96, 0][Plasmoid.configuration.coverLayout] ?? 160) : 0
+        readonly property real coverSpaceSaved: coverSize > 0 ? 160 - coverSize : 176
+        readonly property real playerHeight: (hasLyricsButton ? 344 : 320) - coverSpaceSaved
+        readonly property real lyricsHeight: [144, 184, 268][Plasmoid.configuration.lyricPanelSize] ?? 184
+        designHeightNow: playerHeight + lyricsHeight * root.lyricT
+        layoutBodyHeight: collapsed ? bodyHeight
+            : (playerHeight + (root.lyricsWanted || root.lyricT > 0 ? lyricsHeight : 0)) * scaleNow * u
         collapsedMin: 96
         collapsedMax: 1000
         collapseSide: face.coverSideFull / frame.u     // the cover's size in the layout
@@ -500,103 +533,65 @@ PlasmoidItem {
         // ------------------------------------------------------ the gadget
         Item {
             id: face
+            visible: !frame.edgeHidden
             width: frame.bodyWidth
             height: frame.bodyHeight
             readonly property real k: frame.k
             readonly property bool collapsed: frame.collapsed
-            // the card's height now: 312.2 folded, 403.33 open, between them as the panel moves
             readonly property real cardH: frame.designHeightNow * k
             // the layout's box, in the middle of the body
             readonly property real ox: (width - 240 * k) / 2
             readonly property real oy: (height - (frame.collapsed ? 403.33 : frame.designHeightNow) * k) / 2
             function px(d) { return ox + d * k; }
-            function py(d) { return oy + d * k; }
-            readonly property real coverSideFull: 160 * k      // the cover in the layout, device px
+            function controlY(d) { return oy + (d - frame.coverSpaceSaved) * k; }
+            readonly property real coverSideFull: (frame.coverSize || 160) * k
 
-            // ----------------------------------------------- the glass card
-            // One texture carries the glass, the rim, the cover's light frame and
-            // shadow, the bar groove, the Previous and Next boxes with their icons,
-            // the orb's glass and the divider. What changes is drawn live over it.
-            // Until the texture is there, the card is a plain glass gradient.
-            Rectangle { // the fallback glass
-                visible: !face.collapsed && glassShort.status !== Image.Ready && glassLong.status !== Image.Ready && root.cssOn(["mp-glass"])
+            Rectangle {
+                visible: !face.collapsed && root.cssOn(["mp-glass"])
                 opacity: Plasmoid.configuration.glassOpacity / 100 * root.cssOpacity(["mp-glass"], 1)
                 x: face.ox; y: face.oy
                 width: 240 * face.k; height: face.cardH
-                radius: 22.2 * face.k
-                border.color: "#a0e8f4ff"; border.width: Math.max(1, 1.4 * face.k)
+                radius: 19 * face.k
+                border.color: "#b8acd3ec"
+                border.width: Math.max(1, face.k)
                 gradient: Gradient {
-                    GradientStop { position: 0.0; color: "#c85ba6e6" }
-                    GradientStop { position: 0.2; color: "#be3d86d4" }
-                    GradientStop { position: 0.55; color: "#c81f5fae" }
-                    GradientStop { position: 0.88; color: "#d20c376f" }
-                    GradientStop { position: 1.0; color: "#d8082a5e" }
+                    GradientStop { position: 0; color: root.glassTone("#9cd7f0") }
+                    GradientStop { position: 0.26; color: root.glassTone("#36618b") }
+                    GradientStop { position: 0.58; color: root.glassTone("#244464") }
+                    GradientStop { position: 1; color: root.glassTone("#0f1d2e") }
                 }
-            }
-            Image { // the card folded away: the short glass, as it always was
-                id: glassShort
-                visible: !face.collapsed && root.lyricT <= 0 && root.cssOn(["mp-glass"])
-                x: face.ox; y: face.oy
-                width: 240 * face.k; height: 312.2 * face.k
-                source: "glass-card-short.png"
-                smooth: true
-                mipmap: true
-                opacity: Plasmoid.configuration.glassOpacity / 100 * root.cssOpacity(["mp-glass"], 1)
-                layer.enabled: Plasmoid.configuration.glassTint > 0
-                layer.effect: MultiEffect {
-                    colorization: Plasmoid.configuration.glassTint / 100
-                    colorizationColor: Plasmoid.configuration.glassTintColour
-                }
-            }
-            Item { // open, or moving between the two: the long glass, cut at the card's height
-                id: glassWrap
-                visible: !face.collapsed && root.lyricT > 0 && root.cssOn(["mp-glass"])
-                x: face.ox; y: face.oy
-                width: 240 * face.k; height: face.cardH
-                opacity: Plasmoid.configuration.glassOpacity / 100 * root.cssOpacity(["mp-glass"], 1)
-                layer.enabled: true
-                layer.effect: MultiEffect {
-                    maskEnabled: true
-                    maskSource: cardMask
-                    colorization: Plasmoid.configuration.glassTint / 100
-                    colorizationColor: Plasmoid.configuration.glassTintColour
-                }
-                Image {
-                    id: glassLong
-                    width: 240 * face.k; height: 403.33 * face.k
-                    source: "glass-card.png"
-                    smooth: true
-                    mipmap: true
-                }
-            }
-            Rectangle { // the card's shape at its present height: the corners stay round as it moves
-                id: cardMask
-                visible: false
-                layer.enabled: true
-                width: 240 * face.k; height: face.cardH
-                radius: 22.2 * face.k
             }
 
             // ------------------------------------------------ the cover
-            // The photo box is at (44.44, 31.48), 158.15 x 160.74 units. The light
-            // frame round it is in the texture; the corner overlay hides the photo's
-            // square corners outside the rounded frame.
+            // The cover uses a single mask when its corners are rounded.
             Item {
                 id: artArea
-                visible: root.cssOn(["mp-cover"])
+                visible: root.cssOn(["mp-cover"]) && (face.collapsed || frame.coverSize > 0)
                 opacity: root.cssOpacity(["mp-cover"], 1)
-                readonly property real w: face.collapsed ? Math.min(face.width, face.height) : 158.15 * face.k
-                readonly property real h: face.collapsed ? w : 160.74 * face.k
-                x: face.collapsed ? (face.width - w) / 2 : face.px(44.44)
-                y: face.collapsed ? (face.height - h) / 2 : face.py(31.48)
+                readonly property real artScale: frame.coverSize / 160 * face.k
+                readonly property real w: face.collapsed ? Math.min(face.width, face.height) : 158.15 * artScale
+                readonly property real h: face.collapsed ? w : 160.74 * artScale
+                x: face.px(120) - w / 2
+                y: face.collapsed ? (face.height - h) / 2 : face.oy + 31.48 * face.k
                 width: w; height: h
                 readonly property bool hasCover: root.art !== "" && cover.status === Image.Ready
                 readonly property real corner: face.collapsed ? 14 * face.k : 0
+                readonly property real coverRadius: root.cssNumber(["mp-cover"], "border-radius", 6.67) * face.k
+                readonly property bool maskCover: visible && !face.collapsed && hasCover && coverRadius > 0
 
+                Rectangle {
+                    visible: !face.collapsed
+                    anchors.fill: parent
+                    anchors.margins: -2 * face.k
+                    radius: artArea.coverRadius + 2 * face.k
+                    color: "transparent"
+                    border.color: "#9bc4e2f4"
+                    border.width: Math.max(1, face.k)
+                }
                 Item { // the photo and the note, cut to the card's round corners (not when collapsed)
                     id: artPic
                     anchors.fill: parent
-                    layer.enabled: !face.collapsed
+                    layer.enabled: artArea.maskCover
                     layer.effect: MultiEffect {
                         maskEnabled: true
                         maskSource: artMask
@@ -604,18 +599,18 @@ PlasmoidItem {
                     Image {
                         id: cover
                         anchors.fill: parent
-                        source: root.art
+                        source: artArea.visible ? root.art : ""
                         fillMode: Image.PreserveAspectCrop
                         asynchronous: true
                         smooth: true
-                        mipmap: true
+                        mipmap: !root.lightest
                         sourceSize: Qt.size(427, 434)
                         visible: artArea.hasCover
                     }
                     NoteArt {
                         anchors.fill: parent
                         visible: !artArea.hasCover
-                        radius: artArea.corner
+                        radius: face.collapsed ? artArea.corner : artArea.coverRadius
                         opacity: 1
                     }
                 }
@@ -623,8 +618,8 @@ PlasmoidItem {
                     id: artMask
                     anchors.fill: parent
                     visible: false
-                    layer.enabled: true
-                    radius: root.cssNumber(["mp-cover"], "border-radius", 6.67) * face.k
+                    layer.enabled: artArea.maskCover
+                    radius: artArea.coverRadius
                 }
                 PlasmaCore.ToolTipArea {
                     anchors.fill: parent
@@ -649,9 +644,10 @@ PlasmoidItem {
                 readonly property var names: ["mp-title", "mp-text"]
                 readonly property real fs: root.cssNumber(names, "font-size", Plasmoid.configuration.titleSize)
                 visible: !face.collapsed && Plasmoid.configuration.showTitle && root.cssOn(names)
-                x: face.px(41.0); y: face.py(198.9)
-                width: 164 * face.k; height: 30 * face.k
-                horizontalAlignment: root.alignOf(root.cssAlign(names, "center"))
+                x: face.px(18); y: face.controlY(198.9)
+                width: 204 * face.k; height: 31 * face.k
+                textFormat: Text.PlainText
+                horizontalAlignment: root.alignOf(root.cssAlign(names, root.metadataAlignName))
                 verticalAlignment: Text.AlignTop
                 wrapMode: Text.WordWrap
                 maximumLineCount: 2
@@ -669,12 +665,13 @@ PlasmoidItem {
             Text {
                 readonly property var names: ["mp-artist", "mp-text"]
                 visible: !face.collapsed && !!root.player && Plasmoid.configuration.showArtist && root.cssOn(names)
-                x: face.px(16.3); y: face.py(233.3)
+                x: face.px(16.3); y: face.controlY(233.3)
                 width: 212 * face.k; height: 12 * face.k
-                horizontalAlignment: root.alignOf(root.cssAlign(names, "center"))
+                horizontalAlignment: root.alignOf(root.cssAlign(names, root.metadataAlignName))
                 verticalAlignment: Text.AlignTop
                 elide: Text.ElideRight
                 text: root.artistAlbum
+                textFormat: Text.PlainText
                 color: root.cssColour(names, ["color"], Plasmoid.configuration.subTextColour)
                 font.family: root.cssFamily(names, root.fontName)
                 font.pixelSize: Math.max(9, root.cssNumber(names, "font-size", Plasmoid.configuration.artistSize) * face.k)
@@ -687,11 +684,11 @@ PlasmoidItem {
             Text {
                 readonly property var names: ["mp-time", "mp-text"]
                 visible: !face.collapsed && Plasmoid.configuration.showTimes && root.cssOn(names)
-                x: face.px(13.5); y: face.py(252.4)
+                x: face.px(13.5); y: face.controlY(252.4)
                 width: 30 * face.k; height: 10 * face.k
                 horizontalAlignment: root.alignOf(root.cssAlign(names, "left"))
                 verticalAlignment: Text.AlignTop
-                text: root.player ? root.timeText(root.shownPos) : ""
+                text: root.player ? root.timeText(seekBar.scrubbing ? seekBar.ratio * root.length : root.shownPos) : ""
                 color: root.cssColour(names, ["color"], Plasmoid.configuration.textColour)
                 font.family: root.cssFamily(names, root.fontName)
                 font.pixelSize: Math.max(8, root.cssNumber(names, "font-size", Plasmoid.configuration.timeSize) * face.k)
@@ -702,9 +699,9 @@ PlasmoidItem {
             Text {
                 readonly property var names: ["mp-time", "mp-text"]
                 visible: !face.collapsed && Plasmoid.configuration.showTimes && root.cssOn(names)
-                x: face.px(209.1); y: face.py(252.4)
+                x: face.px(209.1); y: face.controlY(252.4)
                 width: 30 * face.k; height: 10 * face.k
-                horizontalAlignment: root.alignOf(root.cssAlign(names, "left"))
+                horizontalAlignment: root.alignOf(root.cssAlign(names, "right"))
                 verticalAlignment: Text.AlignTop
                 text: root.player && root.length > 0 ? root.timeText(root.length) : ""
                 color: root.cssColour(names, ["color"], Plasmoid.configuration.textColour)
@@ -714,22 +711,24 @@ PlasmoidItem {
                 font.italic: root.cssItalic(names, false)
                 opacity: root.cssOpacity(names, 1)
             }
-            Rectangle { // the groove: the one drawn in the art, or a live one in its own colour
-                visible: !face.collapsed && root.grooveOn && root.cssOn(["mp-track"])
+            Rectangle {
+                visible: !face.collapsed && root.cssOn(["mp-track"])
                 readonly property real h: root.cssNumber(["mp-track"], "height", 9) * face.k
-                x: face.px(40.0); y: face.py(259.5) - h / 2
+                x: face.px(40.0); y: face.controlY(259.5) - h / 2
                 width: 160.4 * face.k
                 height: h
                 radius: height / 2
-                color: root.cssColour(["mp-track"], ["background-color", "background"], Plasmoid.configuration.barGrooveColour)
+                color: root.cssColour(["mp-track"], ["background-color", "background"],
+                    Plasmoid.configuration.barGroove ? Plasmoid.configuration.barGrooveColour : "#95203144")
                 opacity: root.cssOpacity(["mp-track"], 1)
             }
             Rectangle { // the played part, over the groove
                 id: playedPart
-                visible: !face.collapsed && root.fraction > 0 && root.cssOn(["mp-bar"])
+                readonly property real progress: seekBar.scrubbing ? seekBar.ratio : root.fraction
+                visible: !face.collapsed && progress > 0 && root.cssOn(["mp-bar"])
                 readonly property real h: root.cssNumber(["mp-bar"], "height", Plasmoid.configuration.barHeight) * face.k
-                x: face.px(40.0); y: face.py(259.235) - h / 2
-                width: Math.max(height, 160.4 * face.k * root.fraction)
+                x: face.px(40.0); y: face.controlY(259.235) - h / 2
+                width: seekBar.width * progress
                 height: h
                 radius: root.cssHas(["mp-bar"], "border-radius")
                         ? Math.min(height / 2, root.cssNumber(["mp-bar"], "border-radius", 0) * face.k)
@@ -771,6 +770,41 @@ PlasmoidItem {
                 }
             }
 
+            MouseArea {
+                id: seekBar
+                visible: !face.collapsed && root.canSeek && root.length > 0
+                         && (root.cssOn(["mp-track"]) || root.cssOn(["mp-bar"]))
+                x: face.px(40); y: face.controlY(259.5) - height / 2
+                width: 160.4 * face.k
+                height: Math.max(16, 22 * face.k)
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                property var playerAtPress: null
+                property string trackAtPress: ""
+                readonly property bool sameTrack: playerAtPress === root.player && trackAtPress === root.playbackTrackKey
+                readonly property bool scrubbing: pressed && sameTrack
+                readonly property real ratio: Math.max(0, Math.min(1, mouseX / Math.max(1, width)))
+                onPressed: {
+                    playerAtPress = root.player;
+                    trackAtPress = root.playbackTrackKey;
+                }
+                onReleased: {
+                    if (sameTrack)
+                        root.seekTo(root.length * ratio);
+                    playerAtPress = null;
+                }
+                onCanceled: playerAtPress = null
+                Rectangle {
+                    visible: seekBar.containsMouse || seekBar.pressed
+                    x: Math.max(0, Math.min(parent.width - width, playedPart.progress * parent.width - width / 2))
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.max(4, 8 * face.k)
+                    height: width
+                    radius: width / 2
+                    color: "#d5f3ff"
+                }
+            }
+
             // ------------------------------------------- Previous and Next
             // The boxes and their glyphs are drawn live, so they stay crisp at any
             // size; the glass round them is in the texture. Next is Previous mirrored.
@@ -782,7 +816,7 @@ PlasmoidItem {
                     readonly property bool go: !!root.player
                         && (modelData ? root.player.canGoNext : root.player.canGoPrevious)
                     visible: !face.collapsed
-                    x: face.px(modelData ? 149.07 : 54.44); y: face.py(280.9)
+                    x: face.px(modelData ? 149.07 : 54.44); y: face.controlY(280.9)
                     width: 36.1 * face.k; height: 19.26 * face.k
                     Gradient { // box fill, sampled from the reference
                         id: fillPrev
@@ -927,19 +961,31 @@ PlasmoidItem {
                 }
             }
 
-            // the orb: Play or Pause; its glass is in the texture
+            // Play or Pause, drawn with the same glass as the rest of the card.
             PlasmaCore.ToolTipArea {
                 id: orb
                 visible: !face.collapsed
                 readonly property real d: 37.9 * face.k
                 x: face.px(119.44) - d / 2
-                y: face.py(290.0) - d / 2
+                y: face.controlY(290.0) - d / 2
                 width: d; height: d
-                enabled: !!root.player && (root.player.canPlay || root.player.canPause)
+                enabled: !!root.player && (root.playing ? root.player.canPause : root.player.canPlay)
                 active: root.tips
                 mainText: root.playing ? i18n("Pause") : i18n("Play")
                 function lx(u) { return face.px(u) - orb.x; }
-                function ly(u) { return face.py(u) - orb.y; }
+                function ly(u) { return face.controlY(u) - orb.y; }
+                Rectangle {
+                    anchors.fill: parent
+                    radius: width / 2
+                    border.color: playArea.containsMouse ? "#d5f7ff" : "#a1bddd"
+                    border.width: Math.max(1, face.k)
+                    gradient: Gradient {
+                        GradientStop { position: 0; color: "#91c5e6" }
+                        GradientStop { position: 0.42; color: playArea.pressed ? "#365470" : "#407ba4" }
+                        GradientStop { position: 0.46; color: "#243d5b" }
+                        GradientStop { position: 1; color: "#172b43" }
+                    }
+                }
                 Glow { // lit from below, under the pointer only
                     x: orb.width * 0.1; y: orb.height * 0.55
                     width: orb.width * 0.8; height: orb.height * 0.5
@@ -975,182 +1021,47 @@ PlasmoidItem {
                     anchors.fill: parent
                     radius: width / 2
                     color: "#40000000"
-                    visible: !root.player
+                    visible: !orb.enabled
                 }
                 MouseArea {
                     id: playArea
                     anchors.fill: parent
                     hoverEnabled: true
-                    onClicked: root.player.PlayPause()
+                    onClicked: root.togglePlayback()
                 }
             }
 
-            // ---------------------------------------- the lyrics at the foot
-            // The lines are one column, centred on the line sung: the scroll, the size and the
-            // fading of the lines animate. The window fades out at its top and bottom edges,
-            // where the lines go out of view.
-            Item {
-                id: lyricFade
-                visible: false
-                layer.enabled: true
-                width: 200 * face.k; height: 68 * face.k
-                Rectangle {
-                    anchors.fill: parent
-                    gradient: Gradient {
-                        GradientStop { position: 0; color: "#00ffffff" }
-                        GradientStop { position: 0.2; color: "#ffffffff" }
-                        GradientStop { position: 0.8; color: "#ffffffff" }
-                        GradientStop { position: 1; color: "#00ffffff" }
-                    }
-                }
+            LyricButton {
+                visible: !face.collapsed && frame.hasLyricsButton
+                unit: face.k
+                label: i18n("Lyrics")
+                accessibleLabel: root.lyricsWanted ? i18n("Hide lyrics") : i18n("Show lyrics")
+                selected: root.lyricsWanted
+                ink: root.cssColour(["mp-chevron"], ["color"], "#e4f2ff")
+                width: Math.max(76 * face.k, implicitWidth)
+                height: implicitHeight
+                x: face.px(120) - width / 2
+                y: face.controlY(314)
+                onClicked: root.toggleLyrics()
             }
-            Item {
-                id: lyricWin
-                visible: !face.collapsed && root.lyricT > 0
+
+            Loader {
+                active: !face.collapsed && root.lyricT > 0
+                visible: active
                 opacity: root.lyricT
-                x: face.px(20); y: face.py(323.5)
-                width: 200 * face.k; height: 68 * face.k
-                clip: true
-                layer.enabled: true
-                layer.effect: MultiEffect {
-                    maskEnabled: true
-                    maskSource: lyricFade
-                }
-                Column {
-                    id: lyricCol
-                    readonly property var singing: root.line >= 0 && root.line < lyricRep.count
-                                                   ? lyricRep.itemAt(root.line) : null
-                    width: lyricWin.width
-                    spacing: Plasmoid.configuration.lyricSpacing * face.k
-                    // the line sung sits in the middle of the window
-                    y: singing ? lyricWin.height / 2 - (singing.y + singing.height / 2) : 0
-                    Behavior on y { NumberAnimation { duration: 420 * root.animK; easing.type: Easing.OutCubic } }
-                    Repeater {
-                        id: lyricRep
-                        model: root.lines
-                        Text {
-                            required property var modelData
-                            required property int index
-                            readonly property bool current: index === root.line
-                            readonly property int away: Math.abs(index - root.line)
-                            // a line four or more away lies beyond the window (about two lines each side):
-                            // it is set at once and does not move, so only the lines near the one sung animate
-                            readonly property bool near: root.lyricT > 0 && away <= 4
-                            readonly property var names: current ? ["mp-lyric-now", "mp-lyric"] : ["mp-lyric"]
-                            width: lyricCol.width
-                            wrapMode: Text.WordWrap
-                            horizontalAlignment: root.alignOf(root.cssAlign(["mp-lyric"], root.lyricAlignName))
-                            text: modelData.text || "♪"
-                            color: root.cssColour(names, ["color"], current ? Plasmoid.configuration.lyricSungColour : Plasmoid.configuration.lyricColour)
-                            font.family: root.cssFamily(names, root.fontName)
-                            font.pixelSize: Math.max(9, root.cssNumber(names, "font-size", 10.2) * face.k * root.lyricZoom)
-                            font.bold: root.cssBold(names, false)
-                            font.italic: root.cssItalic(names, false)
-                            opacity: near ? root.cssOpacity(names, 1) * (current ? 1 : (Plasmoid.configuration.lyricFarFade ? Math.max(0.4, 0.85 - 0.12 * away) : 0.85)) : 0
-                            scale: current ? 1 : 0.94
-                            transformOrigin: root.lyricOrigin
-                            Behavior on opacity { enabled: near; NumberAnimation { duration: 320 * root.animK; easing.type: Easing.OutCubic } }
-                            Behavior on scale { enabled: near; NumberAnimation { duration: 320 * root.animK; easing.type: Easing.OutCubic } }
-                            Behavior on color { enabled: near; ColorAnimation { duration: 320 * root.animK } }
-                        }
+                x: face.px(10)
+                y: face.oy + frame.playerHeight * face.k
+                width: 220 * face.k
+                height: Math.max(0, face.cardH - frame.playerHeight * face.k)
+                sourceComponent: Item {
+                    clip: true
+                    LyricsPanel {
+                        width: parent.width
+                        height: (frame.lyricsHeight - 10) * face.k
+                        media: root
+                        settings: Plasmoid.configuration
+                        unit: face.k
                     }
-                }
-            }
-
-            // The lyrics' keys, under Next: A- and A+ size the lines, and the chevron folds
-            // the panel away and opens it again. Each MouseArea is under its tooltip, as in
-            // the strip's buttons.
-            Item {
-                id: sizeDown
-                visible: !face.collapsed && root.lyricT > 0 && root.cssOn(["mp-zoom"])
-                opacity: root.lyricT * (Plasmoid.configuration.lyricScale > 0.71 ? 1 : 0.35)
-                x: face.px(144); y: face.py(301.2)
-                width: 16 * face.k; height: 9.6 * face.k
-                Rectangle {
-                    anchors.fill: parent
-                    radius: 2.5 * face.k
-                    color: sizeDownArea.containsMouse ? "#33ffffff" : "transparent"
-                }
-                Text {
-                    anchors.centerIn: parent
-                    text: "A−"
-                    color: root.cssColour(["mp-zoom", "mp-text"], ["color"], "#e6f1ff")
-                    font.family: root.cssFamily(["mp-zoom", "mp-text"], root.fontName)
-                    font.bold: root.cssBold(["mp-zoom", "mp-text"], true)
-                    font.pixelSize: Math.max(7, root.cssNumber(["mp-zoom"], "font-size", 8.6) * face.k)
-                }
-                MouseArea {
-                    id: sizeDownArea
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.setLyricScale(Plasmoid.configuration.lyricScale - 0.1)
-                }
-                PlasmaCore.ToolTipArea { anchors.fill: parent; active: root.tips; mainText: i18n("Smaller lyrics") }
-            }
-            Item {
-                id: sizeUp
-                visible: !face.collapsed && root.lyricT > 0 && root.cssOn(["mp-zoom"])
-                opacity: root.lyricT * (Plasmoid.configuration.lyricScale < 1.59 ? 1 : 0.35)
-                x: face.px(162); y: face.py(301.2)
-                width: 16 * face.k; height: 9.6 * face.k
-                Rectangle {
-                    anchors.fill: parent
-                    radius: 2.5 * face.k
-                    color: sizeUpArea.containsMouse ? "#33ffffff" : "transparent"
-                }
-                Text {
-                    anchors.centerIn: parent
-                    text: "A+"
-                    color: root.cssColour(["mp-zoom", "mp-text"], ["color"], "#e6f1ff")
-                    font.family: root.cssFamily(["mp-zoom", "mp-text"], root.fontName)
-                    font.bold: root.cssBold(["mp-zoom", "mp-text"], true)
-                    font.pixelSize: Math.max(7, root.cssNumber(["mp-zoom"], "font-size", 8.6) * face.k)
-                }
-                MouseArea {
-                    id: sizeUpArea
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.setLyricScale(Plasmoid.configuration.lyricScale + 0.1)
-                }
-                PlasmaCore.ToolTipArea { anchors.fill: parent; active: root.tips; mainText: i18n("Larger lyrics") }
-            }
-            Item {
-                id: foldKey
-                visible: !face.collapsed && root.lyricsAvailable && root.cssOn(["mp-chevron"])
-                x: face.px(196); y: face.py(301.2)
-                width: 26 * face.k; height: 9.6 * face.k
-                Rectangle {
-                    anchors.fill: parent
-                    radius: 2.5 * face.k
-                    color: foldArea.containsMouse ? "#33ffffff" : "transparent"
-                }
-                Shape { // a chevron: down while the panel is open, up while it is folded away
-                    anchors.centerIn: parent
-                    width: 9 * face.k; height: 4.6 * face.k
-                    rotation: Plasmoid.configuration.lyricsOpen ? 0 : 180
-                    Behavior on rotation { NumberAnimation { duration: 340 * root.animK; easing.type: Easing.InOutCubic } }
-                    preferredRendererType: Shape.CurveRenderer
-                    ShapePath {
-                        strokeColor: root.cssColour(["mp-chevron"], ["color"], "#e6f1ff"); strokeWidth: Math.max(1.2, 1.6 * face.k); fillColor: "transparent"
-                        capStyle: ShapePath.RoundCap; joinStyle: ShapePath.RoundJoin
-                        startX: 0; startY: 0
-                        PathLine { x: 4.5 * face.k; y: 4.6 * face.k }
-                        PathLine { x: 9 * face.k; y: 0 }
-                    }
-                }
-                MouseArea {
-                    id: foldArea
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: Plasmoid.configuration.lyricsOpen = !Plasmoid.configuration.lyricsOpen
-                }
-                PlasmaCore.ToolTipArea {
-                    anchors.fill: parent
-                    active: root.tips
-                    mainText: Plasmoid.configuration.lyricsOpen ? i18n("Hide the lyrics") : i18n("Show the lyrics")
                 }
             }
         }

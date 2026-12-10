@@ -10,6 +10,7 @@ import org.kde.kcmutils as KCM
 KCM.SimpleKCM {
     property alias cfg_showLyrics: showLyricsBox.checked
     property alias cfg_lyricsOpen: panelOpenBox.checked
+    property alias cfg_lyricPanelSize: panelSizeBox.currentIndex
     property alias cfg_lyricScale: lyricSizeSlider.value
     property alias cfg_lyricAlign: alignBox.currentIndex
     property alias cfg_lyricSpacing: spacingSlider.value
@@ -37,8 +38,13 @@ KCM.SimpleKCM {
         QQC2.CheckBox {
             id: panelOpenBox
             Kirigami.FormData.label: i18n("Panel:")
-            text: i18n("Open (the chevron on the gadget does the same)")
+            text: i18n("Open automatically when a track is shown")
             enabled: showLyricsBox.checked
+        }
+        QQC2.ComboBox {
+            id: panelSizeBox
+            Kirigami.FormData.label: i18n("Panel height:")
+            model: [i18n("Short"), i18n("Standard"), i18n("Tall")]
         }
 
         Kirigami.Separator {

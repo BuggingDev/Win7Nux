@@ -99,10 +99,16 @@ kendi `makepkg` aracı kullanılır.
   listelenir ve kapanınca kaybolur. Her uygulama tek satırdır (sekmeleri, yardımcı süreçleri ve
   flatpak adı birleşir). Sessiz bir uygulamaya verilen ses düzeyi ve sessiz ayarı bir sonraki sesinde
   uygulanır.
-- **Masaüstü araçları:** Windows 7 tarzı Saat, Takvim ve CPU Ölçer (Plasma pencere öğeleri,
+- **Masaüstü araçları:** Windows 7 tarzı Saat, Takvim, CPU Ölçer ve Media Player (Plasma pencere öğeleri,
   çizimleri Win7Nux'un). Üzerine gelince sağda kapat, boyut, seçenekler ve taşıma tutamacı çıkar;
   sağ tık menüsünde Taşı, Boyut, Opaklık ve Aracı kapat vardır. Masaüstünde sağ tık >
   pencere öğesi ekle ile eklenir.
+  Media Player, LRCLIB'den gelen sözlerde zaman damgalı kelimeleri sırayla aydınlatır ve çalan satırı
+  takip eder. Sözleri kaydırabilir ve oynatıcı destekliyorsa bir satıra tıklayarak şarkıda o noktaya
+  gidebilirsiniz.
+  Seçenekler > Görünüm'den bir renk paleti seçip önizleyebilir, kapağı küçültebilir veya yalnızca
+  kontrolleri gösterebilirsiniz. Söz panelinin yüksekliği Sözler sekmesinden ayarlanır.
+  [Kendi widget'ınızı şablondan oluşturun](docs/widgets.md#kendi-widgetınızı-yazın).
 - **Klavye kısayolları:** Windows 7'ninkiler. Win+Yukarı ekranı kaplatır, Win+Aşağı geri yükler ya da
   simge durumuna küçültür, Win+Shift+Yukarı pencereyi ekranın boyu kadar uzatır, Win+Shift+Sol/Sağ
   diğer ekrana taşır. Win+M hepsini küçültür (Win+Shift+M geri getirir), Win+D masaüstünü gösterir,
@@ -265,11 +271,15 @@ Arch's `makepkg` if a package comes from the AUR.
   dragging it anywhere, its buttons included. Personalize has a Desktop Gadgets page: double-click a
   gadget there to add it to the top right of the screen, and set the size, opacity and options of
   those on the desktop. The Media Player shows what any MPRIS player plays (music players,
-  browsers): the cover, Previous, Play/Pause and Next and the line of the lyrics being sung, in
-  Windows Media Player 12's Now Playing colours. Drag its lower right corner to give it any size (or
-  pick Small, Medium or Large in Personalize); everything grows with it. The lyrics are time-synced
-  lyrics from LRCLIB (lrclib.net): the gadget sends it the title, artist, album and length of each
-  track to find them. The gadget's options or the Personalize page turn this off.
+  browsers) in an Aero card with album art, playback controls and a seek bar. Resize the card or
+  choose Small, Medium or Large in Personalize. The lyrics pane follows the current line and lights
+  up individual words when LRCLIB supplies their timestamps. Scroll the lyrics, click a timed line
+  to seek when the player supports it, or use Follow playback to return to the current line.
+  Lyrics lookup sends the title, artist, album and duration to LRCLIB (lrclib.net) and can be turned
+  off in the gadget's options.
+  Options > Appearance has color presets with a preview, album cover sizes and track text
+  alignment. The Lyrics page sets the lyrics pane height.
+  [Build a widget from the Win7Nux starter](docs/widgets.md#write-a-widget).
 - **Keyboard shortcuts:** Windows 7's. Win+Up maximizes, Win+Down restores or minimizes, Win+Shift+Up
   stretches the window to the screen's height, Win+Shift+Left/Right moves it to the other monitor.
   Win+M minimizes all windows (Win+Shift+M brings them back), Win+D shows the desktop, Win+Home (Aero

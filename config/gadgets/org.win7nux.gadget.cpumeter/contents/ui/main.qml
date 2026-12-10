@@ -6,8 +6,8 @@
     faces, long thin red ticks, a wide soft peach-to-red band from 55 to 100 %,
     a slim red needle, a glass bead, a grey hub with a chip and a small black
     digital readout.
-    Values come from ksystemstats (org.kde.ksysguard.sensors), once a second
-    and only while the gadget can be seen.
+    Values come from ksystemstats. A glance at the gadget switches the CPU
+    meter to a faster refresh, and the slower-changing memory dial updates less.
     SPDX-License-Identifier: MIT
 */
 import QtQuick
@@ -21,18 +21,21 @@ PlasmoidItem {
     id: root
     Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground
     preferredRepresentation: fullRepresentation
+    readonly property bool shown: visible && !!Window.window && Window.window.visible
+                                  && Window.visibility !== Window.Minimized
+    readonly property bool interacting: !!fullRepresentationItem && !!fullRepresentationItem.hovered
 
     Sensors.Sensor {
         id: cpu
         sensorId: "cpu/all/usage"
-        updateRateLimit: 1000
-        enabled: root.visible
+        updateRateLimit: root.interacting ? 1000 : 2500
+        enabled: root.shown
     }
     Sensors.Sensor {
         id: mem
         sensorId: "memory/physical/usedPercent"
-        updateRateLimit: 1000
-        enabled: root.visible
+        updateRateLimit: root.interacting ? 2000 : 5000
+        enabled: root.shown
     }
 
     fullRepresentation: Gadget.GadgetFrame {
@@ -45,7 +48,7 @@ PlasmoidItem {
 
         component Dial: Item {
             id: dial
-            property real value: 0      // 0..100
+            property int value: -1     // -1 while the sensor has no reading
             property real r             // outer radius
             property bool memory: false
             width: 2 * r; height: 2 * r
@@ -170,11 +173,10 @@ PlasmoidItem {
                 Item {
                     anchors.fill: parent
                     // no needle animation: it kept the renderer busy most of every second
-                    rotation: dial.ang(dial.value)
+                    rotation: dial.ang(Math.max(0, dial.value))
                     Shape {
                         x: dial.fr - width / 2; y: dial.fr * 0.3
                         width: dial.fr * 0.14; height: dial.fr * 0.46
-                        preferredRendererType: Shape.CurveRenderer
                         ShapePath {
                             strokeColor: "#900000"; strokeWidth: 0.8
                             fillGradient: LinearGradient {
@@ -230,7 +232,7 @@ PlasmoidItem {
                     }
                     Text {
                         anchors.centerIn: parent
-                        text: (Math.round(dial.value) < 10 ? "0" : "") + Math.min(100, Math.round(dial.value)) + "%"
+                        text: dial.value < 0 ? "—" : dial.value + "%"
                         color: "white"; font.pixelSize: dial.fr * 0.22
                     }
                 }
@@ -244,6 +246,10 @@ PlasmoidItem {
                     }
                 }
             }
+        }
+
+        function reading(sample) {
+            return typeof sample === "number" && isFinite(sample) ? Math.min(100, Math.max(0, Math.round(sample))) : -1;
         }
 
         // chrome bridge joining the two dials (centres 85 px apart at -26 degrees)
@@ -263,12 +269,12 @@ PlasmoidItem {
             x: (142 - 37.5) * frame.k; y: (47 - 37.5) * frame.k
             r: 37.5 * frame.k
             memory: true
-            value: mem.value || 0
+            value: frame.reading(mem.value)
         }
         Dial {
             x: (65 - 52) * frame.k; y: (84 - 52) * frame.k
             r: 52 * frame.k
-            value: cpu.value || 0
+            value: frame.reading(cpu.value)
         }
     }
 }

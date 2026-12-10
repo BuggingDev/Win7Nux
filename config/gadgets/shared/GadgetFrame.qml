@@ -8,7 +8,7 @@
       some), drag grip
     - drag the body or the grip to move the gadget anywhere on the desktop; a
       press on one of the gadget's own controls goes to that control
-    - right click: Add gadgets..., Move, Always on top, Size, Lock size, Cover
+    - right click: Add gadgets..., Move, Size, Lock size, Cover
       only, Opacity, Open, Options, Close gadget (Windows 7's order)
     - opacity (20-100 %) applies while the pointer is not over the gadget
     - the desktop's box for the gadget follows its size, smaller as well as
@@ -107,6 +107,8 @@ Item {
     readonly property real zoomScale: zoomPercent / 100
     readonly property real dispWidth: bodyWidth * zoomScale
     readonly property real dispHeight: bodyHeight * zoomScale
+    // A gadget expanding its content can reserve its final height once.
+    property real layoutBodyHeight: bodyHeight
     readonly property real stripWidth: 19 * u
     readonly property bool hovered: hover.hovered || moving || dragging || resizing
     readonly property bool dragging: menuArea.moveDrag || gripArea.drag
@@ -114,7 +116,7 @@ Item {
     default property alias content: body.data
 
     implicitWidth: dispWidth + stripWidth + 3 * u
-    implicitHeight: Math.max(dispHeight, 84 * u)
+    implicitHeight: Math.max(layoutBodyHeight * zoomScale, 84 * u)
     Layout.minimumWidth: implicitWidth
     Layout.maximumWidth: implicitWidth
     Layout.preferredWidth: implicitWidth
@@ -131,13 +133,15 @@ Item {
         }
         return null;
     }
-    Component.onCompleted: Qt.callLater(() => {
+    function updateContainer() {
         cont = findContainer();
         // no press-and-hold edit handles: gadgets have their own strip
         if (cont)
             cont.editModeCondition = 1; // ItemContainer.Manual
         fitContainer();
-    })
+    }
+    Component.onCompleted: Qt.callLater(updateContainer)
+    onParentChanged: Qt.callLater(updateContainer)
 
     // The desktop's layout only ever grows a box to its item's minimum size,
     // so a gadget made smaller kept its larger box: an empty part that held
@@ -288,16 +292,21 @@ Item {
             cont.height = implicitHeight + cont.topPadding + cont.bottomPadding;
         }
     }
-    function endResize() {
+    function endResize(commit) {
         if (!resizing)
             return;
-        if (collapsed)
-            Plasmoid.configuration.collapsedSize = resizeSide;
-        else if (resizable) {
-            Plasmoid.configuration.panelWidth = resizeWidth;
-            Plasmoid.configuration.panelHeight = resizeHeight;
-        } else if (zoomable)
-            Plasmoid.configuration.zoom = resizeZoom;
+        if (commit && !sizeLocked) {
+            if (collapsed)
+                Plasmoid.configuration.collapsedSize = resizeSide;
+            else if (resizable) {
+                Plasmoid.configuration.panelWidth = resizeWidth;
+                Plasmoid.configuration.panelHeight = resizeHeight;
+            } else if (zoomable)
+                Plasmoid.configuration.zoom = resizeZoom;
+        } else if (cont) {
+            cont.x = startX;
+            cont.y = startY;
+        }
         resizing = false;
         endMove();
     }
@@ -311,7 +320,7 @@ Item {
         x: 0; y: 0
         width: frame.dispWidth; height: frame.dispHeight   // the zoomed body
         acceptedButtons: Qt.LeftButton | Qt.RightButton
-        cursorShape: Qt.SizeAllCursor
+        cursorShape: moveDrag ? Qt.SizeAllCursor : Qt.ArrowCursor
         property point start           // scene position at the left press
         property bool leftDown: false
         property bool moveDrag: false  // the gadget is being dragged
@@ -383,8 +392,8 @@ Item {
             const p = mapToItem(null, mouse.x, mouse.y);
             frame.resizeBy(eg.ex, eg.ey, p.x - start.x, p.y - start.y);
         }
-        onReleased: frame.endResize()
-        onCanceled: frame.endResize()
+        onReleased: frame.endResize(true)
+        onCanceled: frame.endResize(false)
     }
     EdgeGrip {
         ex: -1
@@ -654,7 +663,7 @@ Item {
     }
 
     // ----------------------------------------------------------------- menu
-    // Windows 7's gadget menu: Add gadgets... | Move | Always on top, Size >,
+    // Gadget menu: Add gadgets... | Move | Size >,
     // Lock size, Cover only, Opacity > | Open, Options, Close gadget
     component OpacityItem: PlasmaExtras.MenuItem {
         property int value
@@ -676,13 +685,6 @@ Item {
             onClicked: frame.moving = true
         }
         PlasmaExtras.MenuItem { separator: true }
-        PlasmaExtras.MenuItem {
-            // Plasma keeps desktop widgets under windows; there is no per-widget
-            // "on top" layer, so this stays as in Windows 7 but cannot be ticked
-            text: i18n("Always on top")
-            checkable: true
-            enabled: false
-        }
         PlasmaExtras.MenuItem {
             id: sizeItem
             visible: frame.sizeToggle
@@ -748,6 +750,7 @@ Item {
     // "Move" from the menu: the gadget follows the pointer until a click
     Loader {
         active: frame.moving
+        onLoaded: Qt.callLater(() => { if (item) item.forceActiveFocus(Qt.OtherFocusReason); })
         sourceComponent: MouseArea {
             parent: frame.Window.contentItem
             anchors.fill: parent
@@ -755,22 +758,23 @@ Item {
             z: 1e6
             cursorShape: Qt.SizeAllCursor
             property bool started: false
-            focus: true // for Escape
             onPositionChanged: mouse => {
                 if (!started)
                     started = frame.beginMove();
-                if (!started)
+                if (!started || !frame.cont)
                     return;
-                const p = mapToItem(cont.parent, mouse.x, mouse.y);
+                const p = mapToItem(frame.cont.parent, mouse.x, mouse.y);
                 frame.placeAt(p.x - frame.bodyWidth / 2, p.y - frame.bodyHeight / 2);
             }
-            function finish() {
-                frame.moving = false;
+            function finish(cancel) {
+                if (started && cancel && frame.cont)
+                    frame.placeAt(frame.moveOrigin.x, frame.moveOrigin.y);
                 if (started)
                     frame.endMove();
+                frame.moving = false;
             }
-            onClicked: finish()
-            Keys.onEscapePressed: finish()
+            onClicked: finish(false)
+            Keys.onEscapePressed: finish(true)
         }
     }
 }

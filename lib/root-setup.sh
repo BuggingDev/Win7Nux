@@ -2,6 +2,7 @@
 # Win7Nux: system-wide setup steps. Runs as root, called by install.sh.
 #
 #   root-setup.sh files REPO_DIR USER   install Win7Nux scripts, launchers and widgets
+#   root-setup.sh gadgets REPO_DIR     refresh only the desktop gadgets
 #   root-setup.sh maintenance REPO_DIR enable pacman hooks and the repair timer
 #   root-setup.sh gtk                   Windows 7 GTK theme (Windows-7-Better)
 #   root-setup.sh extras                wallpaper package, default cursor, font fallback, apps, waterfox
@@ -71,15 +72,17 @@ do_maintenance() {
 # /usr/local/share/plasma/plasmoids, which Plasma finds through
 # XDG_DATA_DIRS. Every gadget gets its own copy of the shared frame
 # (hover strip, menu, moving) in contents/ui/gadget/.
-install_gadgets() { # repo
-    local src=$1/config/gadgets dest=/usr/local/share/plasma/plasmoids g id
+install_gadgets() { # repo [overlay]
+    local src=$1/config/gadgets mode=${2:-replace} dest=/usr/local/share/plasma/plasmoids g id
     [ -d "$src" ] || return 0
     install -d -m 755 "$dest"
     for g in "$src"/org.win7nux.gadget.*/; do
         id=$(basename "$g")
-        rm -rf "${dest:?}/$id"
-        cp -R "$g" "$dest/$id"
+        if [ "$mode" = replace ]; then
+            rm -rf "${dest:?}/$id"
+        fi
         install -d -m 755 "$dest/$id/contents/ui/gadget"
+        cp -R "$g/." "$dest/$id/"
         install -m 644 "$src"/shared/*.qml "$dest/$id/contents/ui/gadget/"
         chmod -R u=rwX,go=rX "$dest/$id"
     done
@@ -484,6 +487,7 @@ do_sddm() {
 
 case "${1:-}" in
     files) do_files "${2:?repo dir}" "${3:?user}" ;;
+    gadgets) install_gadgets "${2:?repo dir}" overlay ;;
     maintenance) do_maintenance "${2:?repo dir}" ;;
     gtk) do_gtk ;;
     extras) do_extras ;;
@@ -492,5 +496,5 @@ case "${1:-}" in
     plymouth) do_plymouth ;;
     sddm) do_sddm "${2:?user}" ;;
     dolphin) do_dolphin ;;
-    *) die "usage: $0 files|maintenance|gtk|extras|waterfox|apps|dolphin|plymouth|sddm" ;;
+    *) die "usage: $0 files|gadgets|maintenance|gtk|extras|waterfox|apps|dolphin|plymouth|sddm" ;;
 esac

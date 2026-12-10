@@ -8,9 +8,11 @@ import org.kde.kcmutils as KCM
 
 // Appearance: the glass, the colours, the texts and the window (the bar has its own page)
 KCM.SimpleKCM {
+    id: page
     property alias cfg_glassOpacity: glassOpacitySlider.value
     property alias cfg_glassTint: glassTintSlider.value
     property alias cfg_glassTintColour: glassTintColour.color
+    property alias cfg_coverLayout: coverLayoutBox.currentIndex
     property alias cfg_textColour: textColour.color
     property alias cfg_subTextColour: subTextColour.color
     property string cfg_fontFamily
@@ -21,9 +23,65 @@ KCM.SimpleKCM {
     property alias cfg_showTitle: showTitleBox.checked
     property alias cfg_showArtist: showArtistBox.checked
     property alias cfg_showTimes: showTimesBox.checked
+    property alias cfg_metadataAlign: metadataAlignBox.currentIndex
     property alias cfg_opacity: windowOpacitySlider.value
     property alias cfg_panelHeight: heightBox.value
     property alias cfg_locked: lockedBox.checked
+    property bool cfg_wmpBar
+    property int cfg_barStyle
+    property color cfg_barColour
+    property color cfg_barColour2
+    property color cfg_lyricColour
+    property color cfg_lyricSungColour
+
+    readonly property var palettes: [
+        {
+            name: i18n("Aero Blue"),
+            colours: {
+                glassOpacity: 50, glassTint: 0, glassTintColour: "#3f7fd6",
+                textColour: "#ffffff", subTextColour: "#d5e0ee",
+                wmpBar: true, barStyle: 0, barColour: "#49caff", barColour2: "#1f5fa8",
+                lyricColour: "#b0c3dc", lyricSungColour: "#ffffff"
+            }
+        },
+        {
+            name: i18n("Graphite"),
+            colours: {
+                glassOpacity: 90, glassTint: 72, glassTintColour: "#222c38",
+                textColour: "#f5f7fa", subTextColour: "#c7d0dc",
+                wmpBar: false, barStyle: 1, barColour: "#accbfa", barColour2: "#577ba8",
+                lyricColour: "#bdc9d9", lyricSungColour: "#eaf4ff"
+            }
+        },
+        {
+            name: i18n("Jade"),
+            colours: {
+                glassOpacity: 76, glassTint: 68, glassTintColour: "#164437",
+                textColour: "#f2fff9", subTextColour: "#c4eadb",
+                wmpBar: false, barStyle: 2, barColour: "#26a78c", barColour2: "#9af3c7",
+                lyricColour: "#add4ca", lyricSungColour: "#cbffdf"
+            }
+        },
+        {
+            name: i18n("Amber"),
+            colours: {
+                glassOpacity: 82, glassTint: 65, glassTintColour: "#4d2b23",
+                textColour: "#fff8ed", subTextColour: "#efcfb3",
+                wmpBar: false, barStyle: 2, barColour: "#d97b45", barColour2: "#ffd48b",
+                lyricColour: "#dbc1a7", lyricSungColour: "#ffddab"
+            }
+        }
+    ]
+
+    function applyPalette(colours) {
+        for (const key of Object.keys(colours))
+            page["cfg_" + key] = colours[key];
+    }
+
+    function previewGlass(colour) {
+        const tint = cfg_glassTintColour;
+        return Qt.tint(colour, Qt.rgba(tint.r, tint.g, tint.b, cfg_glassTint / 100));
+    }
 
     function fontIndex() {
         return Math.max(0, fontBox.model.indexOf(cfg_fontFamily));
@@ -32,6 +90,113 @@ KCM.SimpleKCM {
     onCfg_fontFamilyChanged: fontBox.currentIndex = fontIndex()
 
     Kirigami.FormLayout {
+        QQC2.ComboBox {
+            Kirigami.FormData.label: i18n("Color preset:")
+            Layout.preferredWidth: Kirigami.Units.gridUnit * 14
+            model: page.palettes
+            textRole: "name"
+            currentIndex: -1
+            displayText: currentIndex < 0 ? i18n("Choose a palette") : currentText
+            onActivated: index => page.applyPalette(page.palettes[index].colours)
+        }
+
+        Item {
+            id: preview
+            Kirigami.FormData.label: i18n("Preview:")
+            readonly property int margin: Kirigami.Units.largeSpacing
+            readonly property int alignment: [Text.AlignHCenter, Text.AlignLeft, Text.AlignRight][page.cfg_metadataAlign] ?? Text.AlignHCenter
+            implicitWidth: Kirigami.Units.gridUnit * 14
+            implicitHeight: previewContents.implicitHeight + 2 * margin
+
+            Rectangle {
+                anchors.fill: parent
+                radius: preview.margin
+                color: "#203650"
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                radius: preview.margin
+                opacity: page.cfg_glassOpacity / 100
+                border.color: "#b8acd3ec"
+                gradient: Gradient {
+                    GradientStop { position: 0; color: page.previewGlass("#9cd7f0") }
+                    GradientStop { position: 0.26; color: page.previewGlass("#36618b") }
+                    GradientStop { position: 1; color: page.previewGlass("#0f1d2e") }
+                }
+            }
+
+            ColumnLayout {
+                id: previewContents
+                anchors.fill: parent
+                anchors.margins: preview.margin
+                spacing: Kirigami.Units.smallSpacing
+
+                Kirigami.Icon {
+                    readonly property int artworkSize: page.cfg_coverLayout === 1
+                        ? Kirigami.Units.iconSizes.small : Kirigami.Units.iconSizes.medium
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.preferredWidth: artworkSize
+                    Layout.preferredHeight: artworkSize
+                    visible: page.cfg_coverLayout !== 2
+                    source: "audio-x-generic"
+                }
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    visible: page.cfg_showTitle
+                    horizontalAlignment: preview.alignment
+                    text: i18n("Track title")
+                    color: page.cfg_textColour
+                    font.family: page.cfg_fontFamily
+                    font.bold: page.cfg_titleBold
+                }
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    visible: page.cfg_showArtist
+                    horizontalAlignment: preview.alignment
+                    text: i18n("Artist")
+                    color: page.cfg_subTextColour
+                }
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: 5
+                    radius: 2.5
+                    color: "#660d1d30"
+                    Rectangle {
+                        width: parent.width * 0.62
+                        height: parent.height
+                        radius: parent.radius
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0; color: page.cfg_wmpBar ? "#49caff" : page.cfg_barColour }
+                            GradientStop { position: 1; color: page.cfg_wmpBar ? "#49caff"
+                                : page.cfg_barStyle === 2 ? page.cfg_barColour2 : page.cfg_barColour }
+                        }
+                    }
+                }
+                QQC2.Label {
+                    text: i18n("Current lyric")
+                    color: page.cfg_lyricSungColour
+                    font.bold: true
+                }
+                QQC2.Label {
+                    text: i18n("Next lyric")
+                    color: page.cfg_lyricColour
+                }
+            }
+        }
+
+        QQC2.ComboBox {
+            id: coverLayoutBox
+            Kirigami.FormData.label: i18n("Album cover:")
+            model: [i18n("Full"), i18n("Small"), i18n("Controls only")]
+        }
+        QQC2.ComboBox {
+            id: metadataAlignBox
+            Kirigami.FormData.label: i18n("Track text alignment:")
+            model: [i18n("Centre"), i18n("Left"), i18n("Right")]
+        }
+
         Kirigami.Separator {
             Kirigami.FormData.isSection: true
             Kirigami.FormData.label: i18n("Glass")

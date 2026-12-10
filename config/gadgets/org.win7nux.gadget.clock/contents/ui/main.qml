@@ -6,6 +6,7 @@
     SPDX-License-Identifier: MIT
 */
 import QtQuick
+import QtQuick.Shapes
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.clock
@@ -18,8 +19,9 @@ PlasmoidItem {
 
     Clock {
         id: clock
-        // the clock only ticks while it can be seen
         trackSeconds: Plasmoid.configuration.showSecondHand && root.visible
+                      && !!root.Window.window && root.Window.window.visible
+                      && root.Window.visibility !== Window.Minimized
     }
     toolTipMainText: Qt.locale().toString(clock.dateTime, Qt.locale().timeFormat(Locale.LongFormat))
 
@@ -41,6 +43,20 @@ PlasmoidItem {
         readonly property int h: clock.dateTime.getHours()
         readonly property int m: clock.dateTime.getMinutes()
         readonly property int s: clock.dateTime.getSeconds()
+
+        function ticks(hours) {
+            const path = [];
+            for (let i = 0; i < 60; ++i) {
+                if ((i % 5 === 0) !== hours)
+                    continue;
+                const angle = i * Math.PI / 30;
+                const dx = Math.sin(angle), dy = -Math.cos(angle);
+                const outer = hours ? 50 : 50.7;
+                const inner = hours ? 42.5 : 50.69;
+                path.push(`M ${55.5 + outer * dx} ${55.5 + outer * dy} L ${55.5 + inner * dx} ${55.5 + inner * dy}`);
+            }
+            return path.join(" ");
+        }
 
         Item {
             anchors.fill: parent
@@ -85,23 +101,25 @@ PlasmoidItem {
                     GradientStop { position: 1; color: frame.f[3] }
                 }
 
-                // 12 hour bars (r 43-50) and 48 minute dots (r 51)
-                Repeater {
-                    model: 60
-                    Item {
-                        required property int index
-                        anchors.fill: parent
-                        rotation: index * 6
-                        Rectangle {
-                            readonly property bool hour: index % 5 === 0
-                            x: (parent.width - width) / 2
-                            y: (hour ? 5.5 : 4) * frame.u
-                            width: (hour ? 2.6 : 1.6) * frame.u
-                            height: (hour ? 7.5 : 1.6) * frame.u
-                            radius: hour ? 0 : width / 2
-                            color: hour ? frame.f[4] : frame.f[5]
-                            antialiasing: true
-                        }
+                // Two static paths for the entire dial, independent of the hands.
+                Shape {
+                    anchors.centerIn: parent
+                    width: 111; height: 111
+                    scale: frame.u
+                    preferredRendererType: Shape.CurveRenderer
+                    ShapePath {
+                        fillColor: "transparent"
+                        strokeColor: frame.f[4]
+                        strokeWidth: 2.6
+                        capStyle: ShapePath.FlatCap
+                        PathSvg { path: frame.ticks(true) }
+                    }
+                    ShapePath {
+                        fillColor: "transparent"
+                        strokeColor: frame.f[5]
+                        strokeWidth: 1.6
+                        capStyle: ShapePath.RoundCap
+                        PathSvg { path: frame.ticks(false) }
                     }
                 }
                 Text {

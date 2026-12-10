@@ -2,11 +2,11 @@
 # Win7Nux: system-wide setup steps. Runs as root, called by install.sh.
 #
 #   root-setup.sh files REPO_DIR USER   install Win7Nux scripts, launchers and widgets
-#   root-setup.sh gadgets REPO_DIR     refresh only the desktop gadgets
-#   root-setup.sh run7 REPO_DIR STAGE REVISION  install the built Run7 files
+#   root-setup.sh addons REPO_DIR STAGE REVISION   install Run7, gadgets and the control center
+#   root-setup.sh addons-rollback                restore the previous Run7 and gadgets
 #   root-setup.sh maintenance REPO_DIR enable pacman hooks and the repair timer
 #   root-setup.sh gtk                   Windows 7 GTK theme (Windows-7-Better)
-#   root-setup.sh extras                wallpaper package, default cursor, font fallback, apps, waterfox
+#   root-setup.sh extras                wallpaper package, default cursor, font fallback, apps
 #   root-setup.sh waterfox              Geckium's loader in Waterfox's folder (for lib/waterfox.sh)
 #   root-setup.sh apps                  hide developer tools from the Start menu
 #   root-setup.sh dolphin               remove Dolphin once Explorer works (Explorer opens every folder)
@@ -23,18 +23,26 @@ ST=$W7N_STATE/state
 mkdir -p "$ST"
 
 # ---------------------------------------------------------------- files
-do_files() {
-    local repo=$1 user=$2 f
+install_tools() {
+    local repo=$1 revision=${2:-} f
     [ -f "$repo/lib/common.sh" ] || die "not a Win7Nux checkout: $repo"
     install -d -m 755 "$W7N_PREFIX"
     for f in "$repo"/lib/*.sh; do install -m 755 "$f" "$W7N_PREFIX/"; done
     chmod 644 "$W7N_PREFIX/common.sh"
+    if [ -z "$revision" ]; then
+        revision=$(git -c "safe.directory=$repo" -C "$repo" rev-parse --short HEAD 2>/dev/null || echo local)
+    fi
+    printf '%s\n' "$revision" >"$W7N_PREFIX/VERSION"
+    install -D -m 755 "$repo/bin/win7nux" /usr/local/bin/win7nux
+}
+
+do_files() {
+    local repo=$1 user=$2
+    install_tools "$repo"
     install -m 755 "$repo/uninstall.sh" "$W7N_PREFIX/uninstall.sh"
     rm -rf "$W7N_PREFIX/config"
     cp -R "$repo/config" "$W7N_PREFIX/config"
     chmod -R u=rwX,go=rX "$W7N_PREFIX/config"
-    git -C "$repo" rev-parse --short HEAD >"$W7N_PREFIX/VERSION" 2>/dev/null || echo local >"$W7N_PREFIX/VERSION"
-    install -m 755 "$repo/bin/win7nux" /usr/local/bin/win7nux
     install -m 755 "$repo/config/win7nux-app" /usr/local/bin/win7nux-app
     install -m 755 "$repo/config/win7nux-endtask" /usr/local/bin/win7nux-endtask
 
@@ -52,7 +60,6 @@ do_files() {
     install -d -m 755 /usr/local/share/kglobalaccel
     install -m 644 "$repo/config/win7nux-cmd-here.desktop" /usr/local/share/kglobalaccel/
     install_keys_script "$repo"
-    install_gadgets "$repo"
     install_plasmoids "$repo"
 
     echo "$user" >"$ST/user"
@@ -73,15 +80,10 @@ do_maintenance() {
 # /usr/local/share/plasma/plasmoids, which Plasma finds through
 # XDG_DATA_DIRS. Every gadget gets its own copy of the shared frame
 # (hover strip, menu, moving) in contents/ui/gadget/.
-install_gadgets() { # repo [overlay]
-    local src=$1/config/gadgets mode=${2:-replace} dest=/usr/local/share/plasma/plasmoids g id
-    [ -d "$src" ] || return 0
-    install -d -m 755 "$dest"
+stage_gadgets() {
+    local src=$1/config/gadgets dest=$2/usr/local/share/plasma/plasmoids g id
     for g in "$src"/org.win7nux.gadget.*/; do
         id=$(basename "$g")
-        if [ "$mode" = replace ]; then
-            rm -rf "${dest:?}/$id"
-        fi
         install -d -m 755 "$dest/$id/contents/ui/gadget"
         cp -R "$g/." "$dest/$id/"
         install -m 644 "$src"/shared/*.qml "$dest/$id/contents/ui/gadget/"
@@ -89,30 +91,82 @@ install_gadgets() { # repo [overlay]
     done
 }
 
-do_run7() { # repo stage revision
-    local repo=$1 stage=$2 revision=$3 f
-    local files=(usr/local/bin/run7 usr/local/share/applications/run7.desktop etc/xdg/autostart/run7.desktop)
-    for f in "${files[@]}"; do
-        [ -s "$stage/$f" ] || die "missing Run7 build output: $f"
-    done
+RUN7_FILES=(usr/local/bin/run7 usr/local/share/applications/run7.desktop etc/xdg/autostart/run7.desktop)
+GADGETS=usr/local/share/plasma/plasmoids
 
-    # rsync replaces the executable by rename while the old process is running.
-    printf '%s\n' "${files[@]}" |
-        rsync -cptR --no-implied-dirs --files-from=- -- "$stage/" / ||
-        die "could not install Run7"
-    printf '/%s\n' "${files[@]}" >"$ST/manifest-run7.txt"
+sync_addons() { # stage
+    local stage=$1 gadget dest
+    printf '%s\n' "${RUN7_FILES[@]}" |
+        rsync -cptR --no-implied-dirs --files-from=- -- "$stage/" / || return 1
+    for gadget in "$stage"/"$GADGETS"/org.win7nux.gadget.*/; do
+        [ -d "$gadget" ] || continue
+        dest=/$GADGETS/$(basename "$gadget")
+        [ ! -L "$dest" ] || { warn "gadget destination is a symlink: $dest"; return 1; }
+        rsync -rlptc --omit-dir-times --delete -- "$gadget" "$dest/" || return 1
+    done
+}
+
+do_addons() ( # repo stage revision
+    local repo=$1 input=$2 revision=$3 f gadget stage save
+    local previous=$W7N_STATE/addons-previous
+    local center_files=(usr/local/bin/win7nux-center usr/local/share/applications/win7nux-center.desktop)
+    for f in "${RUN7_FILES[@]}" "${center_files[@]}"; do
+        [ -s "$input/$f" ] || die "missing addon build output: $f"
+    done
+    exec 8>"$W7N_STATE/addons.lock"
+    flock -w 60 8 || die "another addon update is running"
+
+    addon_work=$(mktemp -d "$W7N_STATE/.addons.XXXXXX")
+    trap 'rm -rf -- "$addon_work"' EXIT
+    stage=$addon_work/stage
+    save=$addon_work/previous
+    mkdir -p "$stage" "$save"
+    (cd "$input" && cp -p --parents "${RUN7_FILES[@]}" "${center_files[@]}" "$stage")
+    stage_gadgets "$repo" "$stage"
+    if [ -x /usr/local/bin/run7 ]; then
+        (
+            cd /
+            for f in "${RUN7_FILES[@]}"; do
+                if [ -f "$f" ]; then cp -a --reflink=auto --parents "$f" "$save"; fi
+            done
+            for gadget in "$stage/$GADGETS"/org.win7nux.gadget.*/; do
+                f=$GADGETS/$(basename "$gadget")
+                if [ -d "$f" ]; then cp -a --reflink=auto --parents "$f" "$save"; fi
+            done
+        )
+        cat "$ST/run7-version" >"$save/revision" 2>/dev/null || echo local >"$save/revision"
+    fi
+    if ! sync_addons "$stage"; then
+        if [ -x "$save/usr/local/bin/run7" ]; then sync_addons "$save" || warn "addon restore failed"; fi
+        die "could not install Run7 and the gadgets"
+    fi
+    printf '%s\n' "${center_files[@]}" |
+        rsync -cptR --no-implied-dirs --files-from=- -- "$stage/" /
+    install_tools "$repo" "$revision"
+    printf '/%s\n' "${RUN7_FILES[@]}" "${center_files[@]}" >"$ST/manifest-run7.txt"
 
     if w7n_is_wsl && systemctl cat aero-session.service >/dev/null 2>&1; then
         local dropin=/etc/systemd/system/aero-session.service.d/40-win7nux-run7.conf
-        install -d -m 755 "$W7N_PREFIX"
-        install -m 644 "$repo/lib/common.sh" "$W7N_PREFIX/common.sh"
-        install -m 755 "$repo/lib/session-addons.sh" "$W7N_PREFIX/session-addons.sh"
         install -D -m 644 "$repo/system/40-win7nux-run7.conf" "$dropin"
         printf '%s\n' "$dropin" >>"$ST/manifest-run7.txt"
         systemctl daemon-reload
     fi
 
+    if [ -x "$save/usr/local/bin/run7" ] && [ "$(cat "$save/revision")" != "$revision" ]; then
+        rm -rf -- "$previous"
+        mv -- "$save" "$previous"
+    fi
     printf '%s\n' "$revision" >"$ST/run7-version"
+)
+
+do_addons_rollback() {
+    local previous=$W7N_STATE/addons-previous
+    exec 8>"$W7N_STATE/addons.lock"
+    flock -w 60 8 || die "another addon update is running"
+    [ -x "$previous/usr/local/bin/run7" ] && [ -s "$previous/revision" ] ||
+        die "$(t 'There is no previous addon version.' 'Önceki bir araç sürümü yok.')"
+    sync_addons "$previous" || die "could not restore the previous addons"
+    cp -- "$previous/revision" "$ST/run7-version"
 }
 
 # The KWin scripts with the shortcuts KWin has no action for: Windows 7's window
@@ -186,7 +240,6 @@ do_extras() {
     install -m 644 "$W7N_PREFIX/config/50-win7nux-segoe-fallback.conf" /etc/fonts/conf.d/50-win7nux-segoe-fallback.conf
     fc-cache -s >/dev/null 2>&1 || true
     do_apps
-    do_waterfox || warn "Geckium loader"
 }
 
 # ------------------------------------------------------------- waterfox
@@ -514,8 +567,8 @@ do_sddm() {
 
 case "${1:-}" in
     files) do_files "${2:?repo dir}" "${3:?user}" ;;
-    gadgets) install_gadgets "${2:?repo dir}" overlay ;;
-    run7) do_run7 "${2:?repo dir}" "${3:?build stage}" "${4:?source revision}" ;;
+    addons) do_addons "${2:?repo dir}" "${3:?build stage}" "${4:?source revision}" ;;
+    addons-rollback) do_addons_rollback ;;
     maintenance) do_maintenance "${2:?repo dir}" ;;
     gtk) do_gtk ;;
     extras) do_extras ;;
@@ -524,5 +577,5 @@ case "${1:-}" in
     plymouth) do_plymouth ;;
     sddm) do_sddm "${2:?user}" ;;
     dolphin) do_dolphin ;;
-    *) die "usage: $0 files|gadgets|run7|maintenance|gtk|extras|waterfox|apps|dolphin|plymouth|sddm" ;;
+    *) die "usage: $0 files|addons|addons-rollback|maintenance|gtk|extras|waterfox|apps|dolphin|plymouth|sddm" ;;
 esac

@@ -6,7 +6,6 @@ Target = kwin
 Target = libplasma
 
 [Action]
-Description = Win7Nux: checking AeroThemePlasma support for the new Plasma version...
+Description = Win7Nux: preparing the Plasma login for this update...
 When = PreTransaction
 Exec = /usr/local/lib/win7nux/guard.sh
-AbortOnFail

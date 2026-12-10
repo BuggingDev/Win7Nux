@@ -3,6 +3,7 @@
 #include "tools.h"
 
 #include "apps.h"
+#include "file-history.h"
 #include "focus.h"
 #include "json.h"
 #include "launch.h"
@@ -16,6 +17,7 @@
 #include <fcntl.h>
 #include <ftw.h>
 #include <ifaddrs.h>
+#include <limits.h>
 #include <math.h>
 #include <net/if.h>
 #include <signal.h>
@@ -78,6 +80,7 @@ struct Call
     GSubprocess *process;
     JsonObject *result;  // built over several steps
     bool local;          // what it gives Gemini comes from this computer
+    bool preview;
     char *app_file, *app_name, *app_icon;  // the program launch_app starts or uninstall_app looks up
     char *app_exec;
     char *target, *label;  // the player or window media and windows act on, and its name
@@ -738,7 +741,7 @@ static void create_files_worker(GTask *task, gpointer source, gpointer data, GCa
     bool folders = strcmp(c->source, "folder") == 0;
     const char *contents = string_member(c->args, "contents", "");
     g_autofree char *payload = NULL;
-    if (*contents)
+    if (*contents && !c->preview)
     {
         if (!stage_files(c))
         {
@@ -756,11 +759,26 @@ static void create_files_worker(GTask *task, gpointer source, gpointer data, GCa
     guint created = 0, skipped = 0;
     int error = 0;
     bool staged = false;
+    g_autoptr(JsonObject) operation = c->preview ? NULL : file_history_begin("create", c->folder);
     for (int n = 1; created < c->index && n <= MAX_FILE_NAME_TRIES && !g_cancellable_is_cancelled(cancel); ++n)
     {
         g_autofree char *name = n == 1 ? g_strdup(c->text) : numbered(c->text, n, folders);
         int status;
-        if (folders)
+        if (c->preview)
+        {
+            struct stat st;
+            status = fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW);
+            if (status == 0)
+            {
+                skipped++;
+                continue;
+            }
+            if (errno == ENOENT && strlen(name) <= (size_t)NAME_MAX)
+                status = 0;
+            else if (errno == ENOENT)
+                errno = ENAMETOOLONG;
+        }
+        else if (folders)
             status = mkdirat(dir, name, 0777);
         else if (payload)
         {
@@ -790,6 +808,15 @@ static void create_files_worker(GTask *task, gpointer source, gpointer data, GCa
         }
         staged = false;
         created++;
+        if (operation)
+        {
+            struct stat st;
+            if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) == 0)
+            {
+                g_autofree char *path = g_build_filename(c->folder, name, NULL);
+                file_history_record(operation, path, NULL, &st, true);
+            }
+        }
         if (created <= SHOWN_FILES)
             json_array_add_string_element(names, name);
         g_free(last);
@@ -799,7 +826,11 @@ static void create_files_worker(GTask *task, gpointer source, gpointer data, GCa
 
     JsonObject *result = json_object_new();
     json_object_set_int_member(result, "requested", c->index);
-    json_object_set_int_member(result, "created", created);
+    json_object_set_int_member(result, c->preview ? "available" : "created", created);
+    if (c->preview)
+        json_object_set_boolean_member(result, "preview", TRUE);
+    else
+        file_history_save(operation, result);
     json_object_set_int_member(result, "existing_names_skipped", skipped);
     json_object_set_string_member(result, "folder", c->folder);
     json_object_set_string_member(result, "kind", c->source);
@@ -814,6 +845,8 @@ static void create_files_worker(GTask *task, gpointer source, gpointer data, GCa
     g_task_return_pointer(task, result, (GDestroyNotify)json_object_unref);
 }
 
+static void start_create(Call *c);
+
 static void file_task_done(GObject *source, GAsyncResult *async, gpointer data)
 {
     Call *c = data;
@@ -827,6 +860,20 @@ static void file_task_done(GObject *source, GAsyncResult *async, gpointer data)
     if (!result)
     {
         fail(c, error->message);
+        return;
+    }
+    if (c->preview && json_object_has_member(result, "available") &&
+        !bool_member(c->args, "preview", false) && !json_object_has_member(result, "error"))
+    {
+        guint count = (guint)json_object_get_int_member(result, "available");
+        g_autofree char *title = g_strdup_printf(strcmp(c->source, "folder") == 0 ?
+            T("Create %u folders?") : T("Create %u files?"), count);
+        g_autofree char *folder = danger_display_path(c->folder);
+        g_autofree char *first = danger_display_path(string_at(array_member(result, "first_names"), 0, ""));
+        g_autofree char *last = danger_display_path(string_member(result, "last_name", ""));
+        g_autofree char *detail = g_strdup_printf("%s\n%s … %s", folder, first, last);
+        json_object_unref(result);
+        ask(c, DANGER_NONE, title, NULL, detail, start_create);
         return;
     }
     if (json_object_has_member(result, "created"))
@@ -856,6 +903,12 @@ static void file_task_done(GObject *source, GAsyncResult *async, gpointer data)
     }
     else if (json_object_has_member(result, "archive"))
         activity("package-x-generic", T("Created archive %s"), string_member(result, "archive", ""));
+    else if (json_object_has_member(result, "undone"))
+    {
+        g_autofree char *summary = g_strdup_printf(T("Undid changes to %u items"),
+            (guint)json_object_get_int_member(result, "undone"));
+        handler->activity(summary, "edit-undo", handler_data);
+    }
     finish(c, result);
 }
 
@@ -870,6 +923,12 @@ static void start_file_task(Call *c, GTaskThreadFunc worker)
     g_autoptr(GTask) task = g_task_new(NULL, file_task, file_task_done, c);
     g_task_set_task_data(task, c, NULL);
     g_task_run_in_thread(task, worker);
+}
+
+static void start_create(Call *c)
+{
+    c->preview = false;
+    start_file_task(c, create_files_worker);
 }
 
 static void tool_create_files(Call *c)
@@ -909,8 +968,16 @@ static void tool_create_files(Call *c)
         return;
     }
     c->index = (guint)count;
-    c->folder = expand(string_member(c->args, "folder", ""));
+    g_autofree char *destination = expand(string_member(c->args, "folder", ""));
+    c->folder = canonical(destination);
+    if (!c->folder || !g_file_test(c->folder, G_FILE_TEST_IS_DIR))
+    {
+        fail(c, "Give an existing folder as the destination.");
+        return;
+    }
     c->source = g_strdup(kind);
+    c->preview = bool_member(c->args, "preview", false) || c->index > 1;
+    c->local = true;
     start_file_task(c, create_files_worker);
 }
 
@@ -994,6 +1061,7 @@ static void transfer_worker(GTask *task, gpointer source, gpointer data, GCancel
     }
 
     JsonArray *entries = json_array_new(), *failures = json_array_new();
+    g_autoptr(JsonObject) operation = file_history_begin(c->text, c->folder);
     guint done = 0, failed = 0;
     for (guint i = 0; i < c->paths->len && !g_cancellable_is_cancelled(cancel); ++i)
     {
@@ -1017,6 +1085,9 @@ static void transfer_worker(GTask *task, gpointer source, gpointer data, GCancel
         }
         if (to)
         {
+            struct stat committed;
+            if (lstat(to, &committed) == 0)
+                file_history_record(operation, to, copy ? NULL : path, &committed, false);
             if (++done <= SHOWN_FILES)
             {
                 JsonObject *entry = json_object_new();
@@ -1045,6 +1116,7 @@ static void transfer_worker(GTask *task, gpointer source, gpointer data, GCancel
     json_object_set_int_member(result, "failed", failed);
     json_object_set_array_member(result, "entries", entries);
     json_object_set_array_member(result, "failures", failures);
+    file_history_save(operation, result);
     g_task_return_pointer(task, result, (GDestroyNotify)json_object_unref);
 }
 
@@ -1123,7 +1195,24 @@ static void tool_transfer_files(Call *c)
             return;
         }
     }
-    if (copy)
+    c->local = true;
+    if (bool_member(c->args, "preview", false))
+    {
+        JsonObject *result = json_object_new();
+        JsonArray *sample = json_array_new();
+        for (guint i = 0; i < c->paths->len && i < SHOWN_FILES; ++i)
+            json_array_add_string_element(sample, g_ptr_array_index(c->paths, i));
+        json_object_set_boolean_member(result, "preview", TRUE);
+        json_object_set_string_member(result, "action", c->text);
+        json_object_set_string_member(result, "destination", c->folder);
+        if (rename)
+            json_object_set_string_member(result, "new_name", c->target);
+        json_object_set_int_member(result, "selected_items", c->paths->len);
+        json_object_set_array_member(result, "first_paths", sample);
+        finish(c, result);
+        return;
+    }
+    if (copy && c->paths->len == 1)
     {
         start_transfer(c);
         return;
@@ -1140,10 +1229,44 @@ static void tool_transfer_files(Call *c)
     g_autofree char *target = rename ? g_build_filename(c->folder, c->target, NULL) : g_strdup(c->folder);
     g_autofree char *shown = danger_display_path(target);
     g_string_append_printf(detail, "→ %s", shown);
-    ask(c, vital ? DANGER_SEVERE : DANGER_NONE,
-        rename ? T("Gemini wants to rename this item:") : T("Gemini wants to move these items:"),
-        vital ? T("Moving this item could break the system or your files.") : NULL, detail->str, start_transfer);
+    g_autofree char *title = rename ? g_strdup(T("Gemini wants to rename this item:")) :
+        g_strdup_printf(copy ? T("Copy %u items?") : T("Move %u items?"), c->paths->len);
+    ask(c, vital && !copy ? DANGER_SEVERE : DANGER_NONE, title,
+        vital && !copy ? T("Moving this item could break the system or your files.") : NULL, detail->str, start_transfer);
     g_string_free(detail, TRUE);
+}
+
+static void undo_files_worker(GTask *task, gpointer source, gpointer data, GCancellable *cancel)
+{
+    Call *c = data;
+    JsonObject *result = file_history_undo(c->result, cancel);
+    g_task_return_pointer(task, result, (GDestroyNotify)json_object_unref);
+}
+
+static void start_undo(Call *c)
+{
+    start_file_task(c, undo_files_worker);
+}
+
+static void tool_file_history(Call *c)
+{
+    c->local = true;
+    finish(c, file_history_list());
+}
+
+static void tool_undo_files(Call *c)
+{
+    c->result = file_history_lookup(string_member(c->args, "operation_id", ""));
+    if (!c->result)
+    {
+        fail(c, "No matching Run7 operation to undo.");
+        return;
+    }
+    c->local = true;
+    guint count = json_array_get_length(array_member(c->result, "items"));
+    g_autofree char *title = g_strdup_printf(T("Undo changes to %u items?"), count);
+    g_autofree char *folder = danger_display_path(string_member(c->result, "folder", ""));
+    ask(c, DANGER_NONE, title, T("Run7 keeps edited files and preserves occupied destinations."), folder, start_undo);
 }
 
 // --- Local file search
@@ -4094,6 +4217,8 @@ static const struct
     { "create_files", "name", tool_create_files },
     { "find_files", NULL, tool_find_files },
     { "transfer_files", "action", tool_transfer_files },
+    { "file_history", NULL, tool_file_history },
+    { "undo_files", NULL, tool_undo_files },
     { "zip_files", NULL, tool_zip_files },
     { "extract", "archive", tool_extract },
     { "download", "url", tool_download },
@@ -4135,12 +4260,13 @@ JsonArray *tools_declarations(void)
     ADD("create_files",
         "Creates one batch of files or folders, all with free numbered names. Existing data is preserved. "
         "For example, sa.txt and count 52 makes sa.txt through sa (52).txt if those names are free. "
-        "Returns the number created and sample names. Use it for saving a new note and for large batches.",
+        "Bulk creation shows a count and destination for confirmation. Returns the number created and sample names.",
         PARAMS({ "name", "string", "Name including any extension, with no folder in it", true },
                { "count", "integer", "How many items to make, 1 to 10000; default 1", false },
                { "folder", "string", "Existing destination; current Explorer folder or home if omitted", false },
                { "kind", "string", "file (default) or folder", false },
-               { "contents", "string", "Optional UTF-8 text for every new file", false }));
+               { "contents", "string", "Optional UTF-8 text for every new file", false },
+               { "preview", "boolean", "List currently available names and counts without creating anything", false }));
     ADD("find_files",
         "Searches a folder tree for names or the largest files, without reading their contents. Returns paths and sizes. "
         "For a disk-space question use mode largest, and report if the scan was limited.",
@@ -4151,11 +4277,19 @@ JsonArray *tools_declarations(void)
                { "hidden", "boolean", "Include hidden paths where readable; default false", false }));
     ADD("transfer_files",
         "Copies files or whole folders, moves them within a filesystem, or renames one item. Copies take free numbered "
-        "names and start at once; moves and renames ask once and preserve existing destinations. The result counts successes and failures.",
+        "names. Bulk copies, moves and renames ask once and preserve existing destinations. The result counts successes and failures.",
         PARAMS({ "action", "string", "copy, move or rename", true },
                { "paths", "array", "Up to 512 paths; the Explorer selection if omitted", false },
                { "destination", "string", "Existing destination folder for copy and move", false },
-               { "name", "string", "New name for rename, without a folder", false }));
+               { "name", "string", "New name for rename, without a folder", false },
+               { "preview", "boolean", "Show selected count and destination without changing files", false }));
+    ADD("file_history",
+        "Lists up to eight recent Run7 file operations with undoable items and operation IDs. Use it when asked what changed.",
+        NO_PARAMS);
+    ADD("undo_files",
+        "Asks once and undoes a recorded Run7 file operation. Created and copied files go to the Recycle Bin if unchanged. "
+        "Moves and renames return to free original paths. Reports items undone and skipped.",
+        PARAMS({ "operation_id", "string", "ID from file_history. Omit for the most recent operation", false }));
     ADD("zip_files",
         "Creates a new ZIP archive of files or folders from the same parent. The archive takes a free name, the original items stay.",
         PARAMS({ "paths", "array", "Paths from the same folder; the Explorer selection if omitted", false },

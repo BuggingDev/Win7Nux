@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Win7Nux
+Comment=Desktop maintenance, profiles and gadget settings
+Comment[tr]=Masaüstü bakımı, profiller ve araç ayarları
+Exec=win7nux-center
+Icon=preferences-system
+Categories=Settings;System;

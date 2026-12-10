@@ -8,7 +8,9 @@
 # Options: --no-plymouth  keep the current boot screen
 #          --no-gtk       keep the current GTK theme
 #          --no-ms-fonts  never download Microsoft fonts from Microsoft's image
-#          --no-waterfox  do not install Waterfox (the browser with the Windows 7 look)
+#          --waterfox     install and select Waterfox with the Aero theme
+#          --sddm         use the Windows 7 login screen via SDDM
+#          --profile=daily|light   choose the desktop background services
 #          --keep-dolphin keep Dolphin (by default Explorer replaces it)
 #          --addons       update Run7 and gadgets on an existing Plasma desktop
 #                         selected automatically on WSL
@@ -41,18 +43,22 @@ main() {
     # shellcheck source=lib/common.sh
     . "$here/lib/common.sh"
 
-    local opt_plymouth=1 opt_gtk=1 opt_msfonts=1 opt_waterfox=1 opt_dolphin=0 opt_addons=0 opt_reboot=0 a
+    local opt_plymouth=1 opt_gtk=1 opt_msfonts=1 opt_waterfox=0 opt_sddm=0 opt_profile=
+    local opt_dolphin=0 opt_addons=0 opt_reboot=0 a
     if w7n_is_wsl; then opt_addons=1; fi
     for a in "$@"; do
         case "$a" in
             --no-plymouth) opt_plymouth=0 ;;
             --no-gtk) opt_gtk=0 ;;
             --no-ms-fonts) opt_msfonts=0 ;;
+            --waterfox) opt_waterfox=1 ;;
             --no-waterfox) opt_waterfox=0 ;;
+            --sddm) opt_sddm=1 ;;
+            --profile=daily|--profile=light) opt_profile=${a#*=} ;;
             --keep-dolphin) opt_dolphin=1 ;;
             --addons) opt_addons=1 ;;
             --reboot) opt_reboot=1 ;;
-            -h|--help) sed -n '2,15p' "$here/install.sh"; exit 0 ;;
+            -h|--help) sed -n '2,17p' "$here/install.sh"; exit 0 ;;
             *) die "$(t "unknown option: $a" "bilinmeyen seçenek: $a")" ;;
         esac
     done
@@ -104,7 +110,7 @@ main() {
     W7N_KEEPALIVE=$!
     trap 'kill "$W7N_KEEPALIVE" 2>/dev/null' EXIT
 
-    install_bundled_run7() (
+    install_bundled_addons() (
         local stage revision
         run7_build=$(mktemp -d "${TMPDIR:-/tmp}/win7nux-run7.XXXXXX") || exit 1
         trap 'rm -rf -- "$run7_build"' EXIT
@@ -116,20 +122,12 @@ main() {
         ctest --test-dir "$run7_build/obj" --output-on-failure || exit 1
         DESTDIR="$stage" cmake --install "$run7_build/obj" || exit 1
         "$stage/usr/local/bin/run7" --version || exit 1
-        sudo bash "$here/lib/root-setup.sh" run7 "$here" "$stage" "$revision"
+        cmake -S "$here/components/control-center" -B "$run7_build/center" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local || exit 1
+        cmake --build "$run7_build/center" --parallel 4 || exit 1
+        DESTDIR="$stage" cmake --install "$run7_build/center" || exit 1
+        sudo bash "$here/lib/root-setup.sh" addons "$here" "$stage" "$revision"
     )
-
-    refresh_user_gadgets() {
-        local user_gadgets=${XDG_DATA_HOME:-$HOME/.local/share}/plasma/plasmoids gadget destination
-        for gadget in "$here"/config/gadgets/org.win7nux.gadget.*/; do
-            destination=$user_gadgets/$(basename "$gadget")
-            # Plasma loads per-user packages ahead of system packages.
-            [ -d "$destination" ] || continue
-            install -d -m 755 "$destination/contents/ui/gadget" || return 1
-            rsync -rlptc --omit-dir-times -- "$gadget" "$destination/" || return 1
-            install -m 644 "$here"/config/gadgets/shared/*.qml "$destination/contents/ui/gadget/" || return 1
-        done
-    }
 
     if [ "$opt_addons" = 1 ]; then
         msg "$(t 'Updating Run7 and desktop gadgets' 'Run7 ve masaüstü araçları güncelleniyor')"
@@ -141,12 +139,9 @@ main() {
             sudo pacman -S --needed --noconfirm "${missing[@]}" 2>&1 | tee -a "$LOGF" ||
                 die "$(t "Package installation failed. Log: $LOGF" "Paket kurulamadı. Kayıt $LOGF")"
         fi
-        install_bundled_run7 2>&1 | tee -a "$LOGF" ||
-            die "$(t "Run7 installation failed. Log: $LOGF" "Run7 kurulamadı. Kayıt $LOGF")"
-        sudo bash "$here/lib/root-setup.sh" gadgets "$here" 2>&1 | tee -a "$LOGF" ||
-            die "$(t "Gadget installation failed. Log: $LOGF" "Araçlar kurulamadı. Kayıt $LOGF")"
-        refresh_user_gadgets 2>&1 | tee -a "$LOGF" ||
-            die "$(t "Could not update the user gadgets. Log: $LOGF" "Kullanıcı araçları güncellenemedi. Kayıt $LOGF")"
+        install_bundled_addons 2>&1 | tee -a "$LOGF" ||
+            die "$(t "Addon installation failed. Log: $LOGF" "Araçlar kurulamadı. Kayıt $LOGF")"
+        if [ -n "$opt_profile" ]; then bash "$here/lib/profile.sh" "$opt_profile" | tee -a "$LOGF"; fi
         bash "$here/lib/session-addons.sh" reload 2>&1 | tee -a "$LOGF" ||
             die "$(t "Addons are installed. Restart the desktop to load them. Log: $LOGF" \
                 "Araçlar kuruldu. Yüklemek için masaüstünü yeniden başlat. Kayıt $LOGF")"
@@ -154,12 +149,21 @@ main() {
     fi
 
     # -------------------------------------------------------- packages
+    # Migrate the old blocking pacman hook before the first system update.
+    # On a fresh installation these files are installed after dependencies.
+    local tools_ready=0
+    if [ -f "$W7N_STATE/state/user" ]; then
+        sudo bash "$here/lib/root-setup.sh" files "$here" "$USER" 2>&1 | tee -a "$LOGF"
+        sudo bash "$here/lib/root-setup.sh" maintenance "$here" 2>&1 | tee -a "$LOGF"
+        tools_ready=1
+    fi
     msg "$(t 'Updating the system and installing packages' 'Sistem güncelleniyor, paketler kuruluyor')"
     local pkgs=("${W7N_RUN7_PACKAGES[@]}" git extra-cmake-modules unzip qt6-virtualkeyboard qt6-multimedia
         qt6-5compat qt6-wayland vulkan-headers plasma5support
-        kvantum sddm sddm-kcm base-devel plasma-nm plasma-pa plasma-workspace plasma-desktop
+        kvantum base-devel plasma-nm plasma-pa plasma-workspace plasma-desktop
         ccache konsole ttf-cascadia-code qt6-tools
         frameworkintegration kcompletion kio kio-extras solid libcups)
+    if [ "$opt_sddm" = 1 ]; then pkgs+=(sddm sddm-kcm); fi
     pacman -Q plasma-workspace >/dev/null 2>&1 || pkgs+=(plasma-meta)
     if [ "$opt_plymouth" = 1 ] && pacman -Q plymouth >/dev/null 2>&1; then pkgs+=(imagemagick); fi
     local attempt ok=0
@@ -194,20 +198,30 @@ main() {
 
     # ---------------------------------------------- Win7Nux and AeroThemePlasma
     msg "$(t 'Installing Win7Nux' 'Win7Nux kuruluyor')"
-    sudo bash "$here/lib/root-setup.sh" files "$here" "$USER" 2>&1 | tee -a "$LOGF" ||
-        die "$(t "setup failed, see $LOGF" "kurulum hata verdi, bkz. $LOGF")"
+    if [ "$tools_ready" = 0 ]; then
+        sudo bash "$here/lib/root-setup.sh" files "$here" "$USER" 2>&1 | tee -a "$LOGF" ||
+            die "$(t "setup failed, see $LOGF" "kurulum hata verdi, bkz. $LOGF")"
+        sudo bash "$here/lib/root-setup.sh" maintenance "$here" 2>&1 | tee -a "$LOGF"
+    fi
 
     msg "$(t 'Building AeroThemePlasma (5-15 minutes the first time)' 'AeroThemePlasma derleniyor (ilk seferde 5-15 dakika)')"
+    local aero_ready=1
     if ! sudo "$W7N_PREFIX/build-atp.sh" --install 2>&1 | tee -a "$LOGF"; then
-        die "$(t "build failed; retry the installer or run win7nux uninstall. Log: $W7N_LOG_DIR/build.log" \
-            "derleme başarısız; kurulumu yeniden çalıştır veya win7nux uninstall komutunu kullan. Kayıt: $W7N_LOG_DIR/build.log")"
+        aero_ready=0
+        warn "$(t "Plasma is available while Aero is pending. The maintenance timer will retry. Log: $W7N_LOG_DIR/build.log" \
+            "Aero beklenirken Plasma oturumu kullanılabilir. Bakım zamanlayıcısı yeniden deneyecek. Kayıt: $W7N_LOG_DIR/build.log")"
     fi
 
     msg "$(t 'Installing Run7 (Alt+Space)' 'Run7 kuruluyor (Alt+Space)')"
-    install_bundled_run7 2>&1 | tee -a "$LOGF" ||
-        die "$(t "Run7 installation failed. Log: $LOGF" "Run7 kurulamadı. Kayıt $LOGF")"
-    refresh_user_gadgets 2>&1 | tee -a "$LOGF" ||
+    install_bundled_addons 2>&1 | tee -a "$LOGF" ||
+        die "$(t "Addon installation failed. Log: $LOGF" "Araçlar kurulamadı. Kayıt $LOGF")"
+    bash "$here/lib/session-addons.sh" refresh-gadgets 2>&1 | tee -a "$LOGF" ||
         die "$(t "Could not update the user gadgets. Log: $LOGF" "Kullanıcı araçları güncellenemedi. Kayıt $LOGF")"
+    if [ "$aero_ready" = 0 ]; then
+        if [ -n "$opt_profile" ]; then bash "$here/lib/profile.sh" "$opt_profile" | tee -a "$LOGF"; fi
+        info "$(t 'Run win7nux status to check Aero readiness.' 'Aero durumunu görmek için win7nux status komutunu çalıştır.')"
+        return 0
+    fi
 
     # ------------------------------------------------------------ fonts
     msg "$(t 'Fonts (Segoe UI)' 'Yazı tipleri (Segoe UI)')"
@@ -253,19 +267,23 @@ main() {
         sudo bash "$W7N_PREFIX/root-setup.sh" plymouth 2>&1 | tee -a "$LOGF" || warn "Plymouth"
     fi
     sudo bash "$W7N_PREFIX/root-setup.sh" extras 2>&1 | tee -a "$LOGF" || warn "extras"
+    local browser=
+    if [ "$opt_waterfox" = 1 ]; then
+        browser=waterfox
+        sudo bash "$W7N_PREFIX/root-setup.sh" waterfox 2>&1 | tee -a "$LOGF" || warn "Geckium loader"
+    fi
 
     msg "$(t 'Windows 7 settings' 'Windows 7 ayarları')"
-    bash "$W7N_PREFIX/apply-user.sh" 2>&1 | tee -a "$LOGF" ||
+    bash "$W7N_PREFIX/apply-user.sh" "$browser" "$opt_profile" 2>&1 | tee -a "$LOGF" ||
         die "$(t "settings failed, see $LOGF" "ayarlar yazılamadı, bkz. $LOGF")"
 
-    msg "$(t 'Login screen' 'Giriş ekranı')"
-    sudo bash "$W7N_PREFIX/root-setup.sh" sddm "$USER" 2>&1 | tee -a "$LOGF" ||
-        die "$(t "login screen setup failed, see $LOGF" "giriş ekranı ayarlanamadı, bkz. $LOGF")"
-    sudo bash "$W7N_PREFIX/root-setup.sh" maintenance "$here" 2>&1 | tee -a "$LOGF" ||
-        die "$(t "automatic maintenance setup failed, see $LOGF" "otomatik bakım kurulamadı, bkz. $LOGF")"
-
+    if [ "$opt_sddm" = 1 ]; then
+        msg "$(t 'Login screen' 'Giriş ekranı')"
+        sudo bash "$W7N_PREFIX/root-setup.sh" sddm "$USER" 2>&1 | tee -a "$LOGF" ||
+            die "$(t "login screen setup failed, see $LOGF" "giriş ekranı ayarlanamadı, bkz. $LOGF")"
+    fi
     echo
-    msg "$(t 'Done. Reboot and log in: the Windows 7 session is preselected.' 'Bitti. Yeniden başlat ve giriş yap: Windows 7 oturumu seçili gelir.')"
+    msg "$(t 'Done. Select AeroThemePlasma at your next login.' 'Bitti. Bir sonraki girişte AeroThemePlasma oturumunu seç.')"
     info "$(t 'After KDE updates AeroThemePlasma is rebuilt automatically. Help: win7nux' \
         'KDE güncellemelerinden sonra AeroThemePlasma kendiliğinden yeniden derlenir. Yardım: win7nux')"
     if [ "$opt_reboot" = 1 ]; then

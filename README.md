@@ -41,7 +41,7 @@ Gerekenler: CachyOS ya da başka bir Arch tabanlı sistem, KDE Plasma 6.6 veya �
 kendi `makepkg` aracı kullanılır.
 
 **Arch/WSL:** Aero veya Plasma oturumun zaten kuruluysa aynı komut Run7 ve masaüstü
-araçlarını günceller. Çalışan Wayland oturumunda Run7 ve Plasma kabuğu yeniden yüklenir.
+araçlarını ve Win7Nux bakım penceresini günceller. Çalışan Wayland oturumunda Run7 ve Plasma kabuğu yeniden yüklenir.
 Windows'taki bir Git çalışma kopyasını önce GitHub'a, ardından kendi Arch ortamına aktarmak için
 Win7Nux klasöründe PowerShell'den `.\tools\sync-wsl.ps1` çalıştır. Betik varsayılan olarak
 `Arch` dağıtımında `chun` hesabını kullanır.
@@ -52,16 +52,16 @@ Win7Nux klasöründe PowerShell'den `.\tools\sync-wsl.ps1` çalıştır. Betik v
   pencere çerçeveleri, Aero Peek, Aero Snap, Flip 3D, Windows 7 sesleri, simgeleri ve imleçleri.
 - **[Run7](components/run7/README.md):** Alt+Space ile uygulama ve dosya arama, hesap makinesi ve
   isteğe bağlı Gemini sekmesi. Kurulum kaynak kodunu bu depodan derler ve Run7'yi oturumla başlatır.
-- **Giriş ekranı:** Windows 7 oturum açma ekranı (SDDM). Plasma Login Manager açıksa SDDM'ye geçilir;
-  kaldırınca eskisi geri gelir.
+- **Giriş ekranı** için kurulum mevcut yöneticiyi kullanır. Windows 7 görünümlü SDDM ekranını
+  seçmek için `--sddm` ile kur.
 - **Açılış ekranı:** Plymouth kuruluysa Windows 7 açılış animasyonu
   ([PlymouthVista](https://github.com/furkrn/PlymouthVista)). Plymouth yoksa açılışa dokunulmaz.
 - **Segoe UI:** Bilgisayarındaki Windows bölümünden salt okunur olarak kopyalanır. Windows yoksa
   Microsoft'un Windows 11 deneme kalıbından alınır (AUR `ttf-ms-win11-auto`). Bu depoda hiçbir
   Microsoft dosyası yoktur.
 - **GTK uygulamaları:** Windows 7 teması ([Windows-7-Better](https://gitgud.io/Gamer95875/Windows-7-Better)).
-- **Web tarayıcısı:** [Waterfox](https://www.waterfox.com) kurulur (AUR `waterfox-bin`; istemezsen
-  `--no-waterfox`) ve eski Chrome görünümüyle Windows 7 Aero çerçevesine alınır:
+- **Web tarayıcısı** seçimi sana aittir. `--waterfox` ile [Waterfox](https://www.waterfox.com)
+  (AUR `waterfox-bin`) kurulur ve eski Chrome görünümüyle Windows 7 Aero çerçevesine alınır.
   [Geckium](https://github.com/Neo-Kitchenfox/Geckium) (MPL-2.0) ve
   [Aero UserChrome](https://gitgud.io/souris/aero-userchrome) (Souris, MPL-2.0). Bağlantılar ve
   Başlat menüsündeki İnternet öğesi Waterfox'ta açılır; kaldırınca önceki tarayıcın geri gelir.
@@ -144,11 +144,14 @@ Win7Nux klasöründe PowerShell'den `.\tools\sync-wsl.ps1` çalıştır. Betik v
   bir resim (Plasma'nın ayçiçeği avatarı) atanır. Başka paketlerin getirdiği geliştirici araçları
   (Qt Designer, CMake GUI gibi) Başlat menüsünde ve aramasında görünmez.
 
-### Hafiflik
+### Masaüstü profilleri
 
-Dosya dizinleme (Baloo) ve arama eklentisi, bağış hatırlatıcısı, otomatik açık/koyu tema değiştirici,
-global menü, Samba izleyici, Discover güncelleme bildirimcisi gibi arka plan işleri kapatılır.
-Ağ, Bluetooth, güç, yazıcı ve disk servisleri açık kalır.
+**Günlük** profil, dosya içeriği indekslemesini açar. **Hafif** profil, Baloo dosya indekslemesini
+kapatır ve Discover bildirim aracını bir sonraki girişte durdurur.
+
+**Explorer → Denetim Masası → Sistem ve Güvenlik → Win7Nux** profilleri, bakım işlemlerini ve araç
+ayarlarını açar. Win7Nux'u Başlat menüsünden de açabilirsin. Bir yedeği içe aktarmadan önce
+aynı türden araçları masaüstüne ekle. Ayarlar her türün örnek sırasıyla eşleştirilir.
 
 ### Oyunlar
 
@@ -157,13 +160,11 @@ gecikme, VRR ile uyumlu. Aero efektleri yalnızca masaüstü pencerelerinde çal
 
 ### Güncellemeler kendiliğinden
 
-- KDE veya Qt güncellenince pacman kancası AeroThemePlasma'yı yeniden derler (birkaç dakika,
-  `ccache` sayesinde çoğu zaman daha kısa). Senin bir şey yapman gerekmez.
-- Yeni bir Plasma ana sürümü (ör. 6.8 → 6.9) AeroThemePlasma desteklemeden gelirse **güncelleme
-  bekletilir**, Windows 7 görünümün bozulmaz. Destek gelince (genelde birkaç gün) güncelleme normal
-  geçer. Beklemek istemezsen: `sudo win7nux allow-plasma-upgrade`
-- Bir derleme yine de başarısız olursa Win7Nux birkaç saatte bir yeniden dener; o arada düz Plasma
-  açılır ve masaüstüne bildirim gelir. Düzelince Windows 7 oturumu geri gelir.
+- KDE veya Qt güncellenince pacman kurulumu tamamlar, Aero derlemesi arka planda başlar. Uyumlu
+  derleme hazır olana kadar giriş ekranından **Plasma** oturumunu açabilirsin. Bakım zamanlayıcısı
+  bekleyen derlemeleri yeniden dener.
+- `win7nux rollback`, varsa kurulu KDE ve Qt sürümleriyle uyumlu önceki Aero derlemesini geri
+  yükler. WSL'de ve `--addons` seçeneğiyle önceki Run7 ve araç paketleri geri gelir.
 
 ### Komutlar
 
@@ -177,11 +178,13 @@ gecikme, VRR ile uyumlu. Aero efektleri yalnızca masaüstü pencerelerinde çal
 | `win7nux fonts [KLASÖR]` | Segoe UI'ı bir klasörden ya da Windows bölümünden kurar |
 | `win7nux waterfox` | Waterfox'u eski Chrome görünümüyle Aero çerçevesine alır (Geckium) |
 | `win7nux waterfox --undo` | Waterfox'u Aero çerçevesinden geri alır (`repair` ve `update` geri koymaz) |
-| `win7nux allow-plasma-upgrade` | bekletilen Plasma güncellemesine bir kez izin verir |
+| `win7nux rollback [--addons]` | önceki uyumlu Aero derlemesini veya araç paketlerini geri yükler |
+| `win7nux profile daily\|light` | Günlük veya Hafif profili uygular |
+| `win7nux widgets export\|import DOSYA` | Win7Nux araçlarının ayarlarını taşır |
 | `win7nux uninstall` | her şeyi kaldırır, eski ayarlarını geri getirir |
 
-Kurulum seçenekleri: `--no-plymouth`, `--no-gtk`, `--no-ms-fonts`, `--no-waterfox`, `--keep-dolphin`,
-`--reboot`. Örnek:
+Kurulum seçenekleri arasında `--sddm`, `--waterfox`, `--profile=light`, `--no-plymouth`,
+`--no-gtk`, `--no-ms-fonts`, `--addons` ve `--reboot` bulunur.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/BuggingDev/Win7Nux/main/install.sh | bash -s -- --no-plymouth
@@ -212,7 +215,7 @@ curl -fsSL https://raw.githubusercontent.com/BuggingDev/Win7Nux/main/install.sh 
 The installer asks for your `sudo` password once and includes Run7, Explorer, Task Manager and
 the desktop gadgets. On a native Arch or CachyOS install, reboot and open the Windows 7 session.
 On Arch in WSL with an existing Plasma or Aero session, the same command refreshes Run7 and the
-gadgets. On an existing native Plasma desktop, `win7nux update --addons` applies those updates.
+gadgets and Win7Nux Control Center. On an existing native Plasma desktop, `win7nux update --addons` applies those updates.
 
 Requirements: CachyOS or another Arch-based system, KDE Plasma 6.6 or newer, x86_64, 4 GB free under
 `/var`, internet.
@@ -225,16 +228,16 @@ Arch's `makepkg` if a package comes from the AUR.
   frames, Aero Peek, Aero Snap, Flip 3D, Windows 7 sounds, icons and cursors.
 - **[Run7](components/run7/README.md):** open with Alt+Space to search apps and files, calculate or
   open the optional Gemini tab. Setup builds it from the sources in this repository.
-- **Login screen:** the Windows 7 logon screen (SDDM). If Plasma Login Manager is active, SDDM replaces
-  it; uninstalling switches back.
+- **Login screen.** Setup uses your current display manager. Pass `--sddm` to choose the Windows 7
+  style SDDM screen.
 - **Boot screen:** the Windows 7 boot animation ([PlymouthVista](https://github.com/furkrn/PlymouthVista))
   if Plymouth is installed. Without Plymouth the boot setup is left alone.
 - **Segoe UI:** copied read-only from a Windows partition on the computer, or, without Windows, taken
   from Microsoft's Windows 11 evaluation image (AUR `ttf-ms-win11-auto`). This repository contains no
   Microsoft files.
 - **GTK apps:** the [Windows-7-Better](https://gitgud.io/Gamer95875/Windows-7-Better) theme.
-- **Web browser:** [Waterfox](https://www.waterfox.com) is installed (AUR `waterfox-bin`; skip it
-  with `--no-waterfox`) and gets the old Chrome look inside a Windows 7 Aero frame:
+- **Web browser.** Pass `--waterfox` to install and select [Waterfox](https://www.waterfox.com)
+  (AUR `waterfox-bin`) with the old Chrome look inside a Windows 7 Aero frame.
   [Geckium](https://github.com/Neo-Kitchenfox/Geckium) (MPL-2.0) with
   [Aero UserChrome](https://gitgud.io/souris/aero-userchrome) (Souris, MPL-2.0). Links and the
   Start menu's Internet item open in Waterfox; uninstalling brings your previous browser back. The
@@ -320,11 +323,13 @@ Arch's `makepkg` if a package comes from the AUR.
   in Windows 7 (Plasma's sunflower avatar). Developer tools that other packages pull in (Qt Designer,
   CMake GUI and the like) stay out of the Start menu and its search.
 
-### Lightweight
+### Desktop profiles
 
-File indexing (Baloo) and its search runner, the donation reminder, the automatic light/dark theme
-switcher, the global menu service, the Samba watcher and the Discover update notifier are turned off.
-Network, Bluetooth, power, printer and disk services stay on.
+The **Daily** profile enables file content indexing. **Light** disables Baloo indexing and the
+Discover notifier at the next login.
+
+Open **Explorer → Control Panel → System and Security → Win7Nux** or launch **Win7Nux** from Start.
+Gadget backups restore settings into existing gadgets of the same type, matched by instance order.
 
 ### Games
 
@@ -333,13 +338,10 @@ effects only work on desktop windows.
 
 ### Updates take care of themselves
 
-- After a KDE or Qt update a pacman hook rebuilds AeroThemePlasma (a few minutes, usually less thanks
-  to `ccache`).
-- If a new Plasma release (e.g. 6.8 → 6.9) arrives before AeroThemePlasma supports it, **the update is
-  paused** so the Windows 7 look does not break. Once support lands (usually within days) it installs
-  normally. To update anyway: `sudo win7nux allow-plasma-upgrade`
-- If a rebuild still fails, Win7Nux retries every few hours; meanwhile plain Plasma starts and you get
-  a notification. The Windows 7 session comes back once the rebuild works.
+- After a KDE or Qt upgrade, pacman finishes and queues the Aero rebuild. Select **Plasma**
+  at login while a compatible Aero build is pending. The maintenance timer retries that build.
+- `win7nux rollback` restores the previous Aero build if it matches the installed KDE and Qt versions.
+  WSL and `--addons` restore the previous Run7 and gadget packages.
 
 ### Commands
 
@@ -353,12 +355,17 @@ effects only work on desktop windows.
 | `win7nux fonts [DIR]` | installs Segoe UI from a folder or a Windows partition |
 | `win7nux waterfox` | puts Waterfox in the Aero frame with the old Chrome look (Geckium) |
 | `win7nux waterfox --undo` | takes Waterfox out of the Aero frame (`repair` and `update` leave it out) |
-| `win7nux allow-plasma-upgrade` | lets one paused Plasma upgrade through |
+| `win7nux rollback [--addons]` | restores the previous compatible Aero build or addon packages |
+| `win7nux profile daily\|light` | applies the Daily or Light profile |
+| `win7nux widgets export\|import FILE` | saves or applies Win7Nux gadget settings |
 | `win7nux uninstall` | removes everything and restores your previous settings |
 
-Installer options: `--no-plymouth`, `--no-gtk`, `--no-ms-fonts`, `--no-waterfox`, `--keep-dolphin`, `--addons`, `--reboot`,
-passed like this:
+Installer options include `--sddm`, `--waterfox`, `--profile=light`, `--no-plymouth`,
+`--no-gtk`, `--no-ms-fonts`, `--addons` and `--reboot`.
+
 `curl -fsSL https://raw.githubusercontent.com/BuggingDev/Win7Nux/main/install.sh | bash -s -- --no-plymouth`
+
+See [release verification](docs/release-checks.md) for automated and hardware checks.
 
 ### Uninstall
 

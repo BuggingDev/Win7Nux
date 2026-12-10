@@ -1,0 +1,44 @@
+diff --git a/src/data/control/SystemAndSecurity.cpp b/src/data/control/SystemAndSecurity.cpp
+--- a/src/data/control/SystemAndSecurity.cpp
++++ b/src/data/control/SystemAndSecurity.cpp
+@@ -30,6 +30,12 @@ const QList<DetailGroup> &systemAndSecurityGroups()
+                   "View installed updates" },
+             }
+         },
++        {
++            "preferences-system", "Win7Nux",
++            {
++                { "Desktop profiles, maintenance and gadget settings" },
++            }
++        },
+         {
+             "preferences-system-power-management", "Power Options",
+             {
+diff --git a/src/ui/control/ControlPanelView.cpp b/src/ui/control/ControlPanelView.cpp
+--- a/src/ui/control/ControlPanelView.cpp
++++ b/src/ui/control/ControlPanelView.cpp
+@@ -753,5 +753,7 @@
+             m_commandLinks.insert(label, kWidgetExplorerCmd);
+         else if (text == "Get more gadgets online")
+             m_commandLinks.insert(label, kGetWidgetsCmd);
++        else if (text == "Desktop profiles, maintenance and gadget settings")
++            m_commandLinks.insert(label, QStringList{QStringLiteral("win7nux-center")});
+         else if (text == "Device Manager")
+             m_commandLinks.insert(label, kDeviceManagerCmd);
+@@ -828,4 +830,7 @@
+     for (const DetailGroup &group : *detailGroupsFor(currentCategory)) {
++        if (group.title == "Win7Nux" &&
++            QStandardPaths::findExecutable(QStringLiteral("win7nux-center")).isEmpty())
++            continue;
+         auto *groupRow = new QHBoxLayout;
+         groupRow->setContentsMargins(0, 0, 0, 12);
+         groupRow->setSpacing(12);
+@@ -867,6 +872,8 @@
+             m_subpageLinks.insert(title, knownSubpages.value(group.title));
+         else if (group.title == "Desktop Gadgets")
+             m_commandLinks.insert(title, kWidgetExplorerCmd);
++        else if (group.title == "Win7Nux")
++            m_commandLinks.insert(title, QStringList{QStringLiteral("win7nux-center")});
+         else if (group.title == "Date and Time")
+             m_appletLinks.insert(title, QStringLiteral("datetime"));
+         else if (group.title == "Sound")

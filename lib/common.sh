@@ -14,7 +14,7 @@ ATP_TOP_URL="https://gitgud.io/aeroshell/atp/aerothemeplasma.git"
 
 # Run7 is built from the source shipped with Win7Nux.
 W7N_RUN7_PACKAGES=(cmake ninja gcc pkgconf wayland wayland-protocols plasma-wayland-protocols
-    libxkbcommon cairo pango glib2 curl json-glib dbus rsync)
+    libxkbcommon cairo pango glib2 curl json-glib dbus rsync qt6-base)
 
 w7n_is_wsl() {
     [ -n "${WSL_DISTRO_NAME:-}" ] || grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null

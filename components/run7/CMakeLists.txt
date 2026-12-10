@@ -69,6 +69,7 @@ add_executable(run7
     src/chat.c
     src/gemini.c
     src/tools.c
+    src/file-history.c
     src/web.c
     src/mcp.c
     src/danger.c
@@ -92,7 +93,7 @@ if(RUN7_FUZZ)
     add_library(run7_fuzz_support STATIC
         tests/fuzz/engine.c
         src/svg.c src/frames.c src/draw.c src/entry.c src/apps.c src/plugin.c src/search.c src/calc.c
-        src/icons.c src/launch.c src/chat.c src/gemini.c src/tools.c src/web.c src/mcp.c src/danger.c src/focus.c src/settings.c
+        src/icons.c src/launch.c src/chat.c src/gemini.c src/tools.c src/file-history.c src/web.c src/mcp.c src/danger.c src/focus.c src/settings.c
     )
     target_compile_definitions(run7_fuzz_support PUBLIC G_LOG_DOMAIN="run7" RUN7_VERSION="${PROJECT_VERSION}" _GNU_SOURCE)
     target_compile_options(run7_fuzz_support PUBLIC ${FUZZ_SANITIZE} -Wall -Wno-unused-parameter -Wno-missing-field-initializers)
@@ -117,7 +118,7 @@ if(RUN7_TESTS)
     add_test(NAME danger COMMAND danger-test)
     # The tools, without a window: what it links is what they call
     add_executable(tools-test tests/tools-test.c
-        src/tools.c src/web.c src/mcp.c src/danger.c src/focus.c src/search.c src/apps.c src/plugin.c src/calc.c src/icons.c src/svg.c
+        src/tools.c src/file-history.c src/web.c src/mcp.c src/danger.c src/focus.c src/search.c src/apps.c src/plugin.c src/calc.c src/icons.c src/svg.c
         src/frames.c src/draw.c src/launch.c src/settings.c)
     target_compile_definitions(tools-test PRIVATE G_LOG_DOMAIN="run7" RUN7_VERSION="${PROJECT_VERSION}" _GNU_SOURCE)
     target_compile_options(tools-test PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)

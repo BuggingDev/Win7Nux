@@ -590,6 +590,8 @@ int main(void)
     g_autofree char *home = g_dir_make_tmp("run7-tools-XXXXXX", NULL);
     g_setenv("HOME", home, TRUE);
     g_unsetenv("XDG_DATA_HOME");
+    g_autofree char *state_dir = g_build_filename(home, ".local", "state", NULL);
+    g_setenv("XDG_STATE_HOME", state_dir, TRUE);
     g_autofree char *config_dir = at(home, ".config");
     g_setenv("XDG_CONFIG_HOME", config_dir, TRUE);
     g_setenv("LC_ALL", "C.UTF-8", TRUE);
@@ -657,8 +659,15 @@ int main(void)
 
     check(declared("create_files"), "create_files is offered");
     put(home, "batch/sa.txt", "keep me");
-    o = call("create_files", "{\"name\":\"sa.txt\",\"count\":52,\"folder\":\"batch\"}", NO_CARD);
-    check(o && !has_error(o) && !t.asked && json_object_get_int_member(o, "created") == 52
+    o = call("create_files", "{\"name\":\"sa.txt\",\"count\":52,\"folder\":\"batch\",\"preview\":true}", NO_CARD);
+    check(o && !has_error(o) && json_object_get_int_member(o, "available") == 52
+              && g_strcmp0(string_member(o, "last_name", ""), "sa (53).txt") == 0 && !there(home, "batch/sa (2).txt"),
+          "preview reports actual free names without writing files");
+    o = call("create_files", "{\"name\":\"sa.txt\",\"count\":52,\"folder\":\"batch\"}", CANCEL);
+    check(has_error(o) && t.asked && strstr(t.title, "52") && strstr(t.detail, "batch") && !there(home, "batch/sa (2).txt"),
+          "declining the batch preview leaves the folder unchanged");
+    o = call("create_files", "{\"name\":\"sa.txt\",\"count\":52,\"folder\":\"batch\"}", ALLOW);
+    check(o && !has_error(o) && t.asked && json_object_get_int_member(o, "created") == 52
               && json_object_get_int_member(o, "existing_names_skipped") == 1
               && holds(home, "batch/sa.txt", "keep me") && holds(home, "batch/sa (2).txt", "")
               && holds(home, "batch/sa (53).txt", "") && !there(home, "batch/sa (54).txt"),
@@ -670,7 +679,7 @@ int main(void)
     o = call("create_files", "{\"name\":\"sa.txt\",\"contents\":\"new note\\n\",\"folder\":\"batch\"}", NO_CARD);
     check(o && !has_error(o) && holds(home, "batch/sa.txt", "keep me") && holds(home, "batch/sa (54).txt", "new note\n"),
           "text is written under a new name and the existing file is preserved");
-    o = call("create_files", "{\"name\":\"Notes\",\"kind\":\"folder\",\"count\":2,\"folder\":\"batch\"}", NO_CARD);
+    o = call("create_files", "{\"name\":\"Notes\",\"kind\":\"folder\",\"count\":2,\"folder\":\"batch\"}", ALLOW);
     check(o && !has_error(o) && json_object_get_int_member(o, "created") == 2
               && there(home, "batch/Notes") && there(home, "batch/Notes (2)"),
           "the batch tool creates directories");
@@ -696,6 +705,29 @@ int main(void)
     check(o && !has_error(o) && json_object_get_int_member(o, "transferred") == 1
               && !there(home, "scan/large.bin") && there(home, "batch/large.bin"),
           "confirming a move places the file in the destination");
+    o = call("file_history", "{}", NO_CARD);
+    check(o && g_strcmp0(string_member(object_at(array_member(o, "operations"), 0), "action", ""), "move") == 0,
+          "file history records the actual completed move");
+    put(home, "scan/large.bin", "new file at original path");
+    o = call("undo_files", "{}", ALLOW);
+    check(o && json_object_get_int_member(o, "skipped") == 1 && there(home, "batch/large.bin")
+              && holds(home, "scan/large.bin", "new file at original path"),
+          "undo preserves a destination that became occupied");
+    g_autofree char *original = g_build_filename(home, "scan", "large.bin", NULL);
+    g_unlink(original);
+    o = call("undo_files", "{}", ALLOW);
+    check(o && json_object_get_int_member(o, "undone") == 1 && !there(home, "batch/large.bin")
+              && holds(home, "scan/large.bin", "The largest test fixture"),
+          "undo restores a file to its original path");
+    o = call("create_files", "{\"name\":\"undo.txt\",\"count\":2,\"folder\":\"batch\"}", ALLOW);
+    check(o && json_object_get_int_member(o, "undoable_items") == 2, "created files enter the undo history");
+    put(home, "batch/undo.txt", "edited after creation");
+    o = call("undo_files", "{}", ALLOW);
+    check(o && json_object_get_int_member(o, "undone") == 1 && json_object_get_int_member(o, "skipped") == 1
+              && holds(home, "batch/undo.txt", "edited after creation") && !there(home, "batch/undo (2).txt"),
+          "undo trashes an unchanged file and preserves an edited one");
+    o = call("transfer_files", "{\"action\":\"move\",\"paths\":[\"scan/large.bin\"],\"destination\":\"batch\"}", ALLOW);
+    check(o && json_object_get_int_member(o, "transferred") == 1, "the restored file can be moved again");
     o = call("transfer_files", "{\"action\":\"rename\",\"paths\":[\"batch/large.bin\"],\"name\":\"sa.txt\"}", ALLOW);
     check(o && json_object_get_int_member(o, "failed") == 1 && there(home, "batch/large.bin") && holds(home, "batch/sa.txt", "keep me"),
           "rename preserves both items when the destination is taken");

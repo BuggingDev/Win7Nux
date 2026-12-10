@@ -2,10 +2,11 @@
 # Win7Nux: fetch, build and install AeroThemePlasma. Runs as root.
 #
 #   build-atp.sh --install   first installation (called by install.sh)
-#   build-atp.sh --hook      pacman hook after KDE/Qt package upgrades
+#   build-atp.sh --hook      prepare the login and queue the rebuild after KDE/Qt upgrades
 #   build-atp.sh --heal      systemd timer: retry a pending or failed rebuild
 #   build-atp.sh --force     rebuild everything from the latest upstream sources
 #   build-atp.sh --sync      reinstall the last good build without compiling
+#   build-atp.sh --rollback restore the preceding build for this KDE/Qt ABI
 #
 # Each component is compiled into its own staging directory, then copied to /
 # with rsync. rsync replaces a file by renaming a new copy over it, so running
@@ -18,11 +19,12 @@ umask 022
 HERE=$(dirname "$(readlink -f "$0")")
 # shellcheck source=common.sh
 . "$HERE/common.sh"
+. "$HERE/recovery.sh"
 
 MODE=${1:---install}
 case "$MODE" in
-    --install|--hook|--heal|--force|--sync) ;;
-    *) die "usage: $0 --install|--hook|--heal|--force|--sync" ;;
+    --install|--hook|--heal|--force|--sync|--rollback) ;;
+    *) die "usage: $0 --install|--hook|--heal|--force|--sync|--rollback" ;;
 esac
 [ "$(id -u)" -eq 0 ] || die "$(t 'must run as root' 'root olarak çalışmalı')"
 
@@ -35,11 +37,27 @@ LOG=$W7N_LOG_DIR/build.log
 
 if [ "$MODE" = --heal ]; then
     [ -e "$ST/needs-rebuild" ] || exit 0
-    [ -e /var/lib/pacman/db.lck ] && exit 0   # pacman is running; its hook does the work
+    # The hook starts this service without waiting. Give pacman time to
+    # finish its remaining hooks and release the package database lock.
+    for ((attempt = 0; attempt < 60; ++attempt)); do
+        [ -e /var/lib/pacman/db.lck ] || break
+        sleep 2
+    done
+    [ ! -e /var/lib/pacman/db.lck ] || exit 0
 fi
 
 exec 9>"$W7N_STATE/build.lock"
-flock -w 3600 9 || die "$(t 'another Win7Nux build is still running' 'başka bir Win7Nux derlemesi hâlâ sürüyor')"
+lock_wait=3600
+[ "$MODE" = --hook ] && lock_wait=2
+if ! flock -w "$lock_wait" 9; then
+    if [ "$MODE" = --hook ]; then
+        touch "$ST/needs-rebuild"
+        w7n_session_fallback on || true
+        warn "$(t 'Aero maintenance is already running. The rebuild will be retried.' 'Aero bakımı sürüyor. Derleme yeniden denenecek.')"
+        exit 0
+    fi
+    die "$(t 'another Win7Nux build is still running' 'başka bir Win7Nux derlemesi hâlâ sürüyor')"
+fi
 
 [ -f "$LOG" ] && mv -f "$LOG" "$LOG.1"
 log() { printf '[%s] %s\n' "$(date '+%F %T')" "$*" >>"$LOG"; }
@@ -52,7 +70,7 @@ MM=$(plasma_mm)
 WANT="Plasma/$MM"
 NET=0
 REMOTE_BRANCHES=""
-if [ "$MODE" != --sync ]; then
+if [[ "$MODE" != --sync && "$MODE" != --rollback && "$MODE" != --hook ]]; then
     for try in 1 2 3; do   # gitgud.io has short hiccups now and then
         if REMOTE_BRANCHES=$(timeout 30 git ls-remote --heads "$ATP_TOP_URL" 'refs/heads/Plasma/*' 2>>"$LOG" |
             sed 's#.*refs/heads/##' | sort -V); then
@@ -63,26 +81,18 @@ if [ "$MODE" != --sync ]; then
     done
 fi
 
-if [ "$NET" = 1 ] && grep -Fqx "$WANT" <<<"$REMOTE_BRANCHES"; then
-    BRANCH=$WANT
-elif [ "$NET" = 1 ] && [ -n "$REMOTE_BRANCHES" ]; then
-    # No branch for this Plasma yet: newest older branch, else the newest one.
-    BRANCH=$({ printf '%s\n' "$REMOTE_BRANCHES"; echo "$WANT"; } | sort -uV | grep -Fx -B1 "$WANT" | head -n1)
-    [ "$BRANCH" = "$WANT" ] && BRANCH=$(printf '%s\n' "$REMOTE_BRANCHES" | tail -n1)
-else
-    BRANCH=$(cat "$ST/branch" 2>/dev/null || true)
-    [ -n "$BRANCH" ] || BRANCH=$WANT
-fi
+BRANCH=$WANT
 SUPPORTED=0
-[ "$BRANCH" = "$WANT" ] && SUPPORTED=1
+if [ "$NET" = 1 ]; then
+    if grep -Fqx "$WANT" <<<"$REMOTE_BRANCHES"; then SUPPORTED=1; fi
+elif [ "$(cat "$ST/branch" 2>/dev/null || true)" = "$WANT" ] ||
+     git -C "$SRC/aerothemeplasma" show-ref -q --verify "refs/remotes/origin/$WANT" 2>/dev/null; then
+    SUPPORTED=1
+fi
 log "plasma $MM, branch $BRANCH, supported $SUPPORTED, network $NET"
 
-FP="$BRANCH $(pacman -Q "${W7N_ABI_PKGS[@]}" 2>/dev/null | tr '\n' ' ')"
+FP=$(w7n_abi_fingerprint "$BRANCH")
 OLD_FP=$(cat "$ST/fingerprint" 2>/dev/null || true)
-
-# The hook only needs new upstream sources when KDE/Qt actually changed.
-FETCH=1
-[ "$MODE" = --hook ] && [ "$FP" = "$OLD_FP" ] && FETCH=0
 
 cpus=$(nproc 2>/dev/null || echo 2)
 mem_gb=$(awk '/MemAvailable/ {print int($2 / 1048576)}' /proc/meminfo 2>/dev/null || echo 2)
@@ -108,7 +118,7 @@ fetch_src() { # name url
         done
         rm -rf "$dir"
         return 1
-    elif [ "$FETCH" = 1 ] && [ "$NET" = 1 ]; then
+    elif [ "$NET" = 1 ]; then
         for try in 1 2 3; do
             run timeout 900 git -C "$dir" fetch --prune origin && return 0
             [ "$try" -lt 3 ] && sleep 10
@@ -120,8 +130,12 @@ fetch_src() { # name url
 
 target_commit() { # name branch-mode
     local dir=$SRC/$1 ref=refs/remotes/origin/HEAD
-    if [ "$2" = b ] && git -C "$dir" rev-parse -q --verify "refs/remotes/origin/$BRANCH^{commit}" >/dev/null; then
-        ref=refs/remotes/origin/$BRANCH
+    if [ "$2" = b ]; then
+        if git -C "$dir" show-ref -q --verify "refs/remotes/origin/$BRANCH"; then
+            ref=refs/remotes/origin/$BRANCH
+        elif [ "$1" = libplasma ] || [ "$1" = aerothemeplasma ]; then
+            return 1
+        fi
     fi
     git -C "$dir" rev-parse -q --verify "$ref^{commit}"
 }
@@ -153,6 +167,9 @@ build_commit() { # name commit "extra cmake options" clean(0|1)
     fi
     run git -C "$dir" checkout -q --force --detach "$commit" || return 1
     run git -C "$dir" clean -qfdx
+    if [ "$name" = linux-explorer ]; then
+        run git -C "$dir" apply "$W7N_PREFIX/config/explorer/10-win7nux-center.patch" || return 1
+    fi
     [ "$4" = 1 ] && rm -rf "$bdir"
     # shellcheck disable=SC2086  # $extra holds whole cmake options
     run cmake -S "$dir" -B "$bdir" -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -297,9 +314,14 @@ local_fixes() { # name
     return 0
 }
 
-sync_stage() { # name
-    local s=$STG/$1 top d
+sync_stage() { # name [stage directory]
+    local s=${2:-$STG/$1} top d
     [ -d "$s" ] || return 1
+    if [ "$(w7n_abi_fingerprint "Plasma/$(plasma_mm)")" != "$FP" ]; then
+        log "$1: the KDE/Qt package versions changed during the build"
+        return 1
+    fi
+    save_stock_files "$1" "$s" || return 1
     for top in "$s"/*; do
         [ -e "$top" ] || continue
         case "${top##*/}" in usr|etc) ;; *) log "$1: not installing unexpected path /${top##*/}" ;; esac
@@ -311,9 +333,70 @@ sync_stage() { # name
     done
 }
 
+# Win7Nux overlays a few files owned by Plasma packages, most importantly
+# libplasma. Keep the distribution copies for the exact installed versions
+# so that a Qt-only update can return to stock Plasma as well.
+declare -A STOCK_PACKAGE=() STOCK_VERSION=()
+STOCK_READY=0
+load_stock_owners() {
+    [ "$STOCK_READY" = 0 ] || return 0
+    local package version path
+    local packages=()
+    while read -r package version; do
+        STOCK_VERSION[$package]=$version
+        packages+=("$package")
+    done < <(pacman -Q "${W7N_ABI_PKGS[@]}" 2>/dev/null)
+    if [ "${#packages[@]}" -gt 0 ]; then
+        while read -r package path; do
+            if [[ $path != */ ]]; then STOCK_PACKAGE[$path]=$package; fi
+        done < <(pacman -Ql "${packages[@]}" 2>/dev/null)
+    fi
+    STOCK_READY=1
+}
+
+save_stock_files() {
+    local name=$1 stage=$2 path package copy previous_version
+    local saved_fingerprint
+    load_stock_owners
+    saved_fingerprint=$(cat "$ST/$name.fp" 2>/dev/null || true)
+    while IFS= read -r -d '' path; do
+        path=${path#"$stage"}
+        package=${STOCK_PACKAGE[$path]:-}
+        [ -n "$package" ] || continue
+        [ -e "$path" ] || [ -L "$path" ] || continue
+        copy=$W7N_STATE/stock/$package/${STOCK_VERSION[$package]}$path
+        [ -e "$copy" ] || [ -L "$copy" ] || {
+            # On an older Win7Nux installation this could already be an
+            # overlay from the same package version. Wait for pacman to
+            # replace it before treating it as a distribution file.
+            previous_version=$(awk -v p="$package" '{ for (i=2;i<NF;i+=2) if ($i==p) print $(i+1) }' <<<"$saved_fingerprint")
+            if [ "$previous_version" = "${STOCK_VERSION[$package]}" ] &&
+                grep -Fxq "$path" "$ST/manifest-$name.txt" 2>/dev/null; then
+                continue
+            fi
+            mkdir -p "${copy%/*}" && cp -a --reflink=auto -- "$path" "$copy" || return 1
+        }
+    done < <(find "$stage" \( -type f -o -type l \) -print0)
+}
+
+restore_stock_files() {
+    load_stock_owners
+    local path package copy
+    while IFS= read -r path; do
+        package=${STOCK_PACKAGE[$path]:-}
+        [ -n "$package" ] || continue
+        copy=$W7N_STATE/stock/$package/${STOCK_VERSION[$package]}$path
+        if [ -e "$copy" ] || [ -L "$copy" ]; then
+            run rsync -rlpt -- "$copy" "$path" || return 1
+        fi
+    done <"$1"
+}
+
 # Remove the listed files that no package owns (stale or quarantined files).
 OWNED=""
-trap '[ -n "$OWNED" ] && rm -f "$OWNED"' EXIT
+SNAPSHOT=""
+trap 'if [ -n "$OWNED" ]; then rm -f "$OWNED"; fi
+      if [ -n "$SNAPSHOT" ]; then rm -rf -- "$SNAPSHOT"; fi' EXIT
 remove_files() { # list-file
     local f
     if [ -z "$OWNED" ]; then
@@ -347,52 +430,124 @@ update_manifest() { # name
 quarantine() { # name
     [ -f "$ST/manifest-$1.txt" ] || return 0
     log "$1: removing the old build, it does not match the installed KDE/Qt"
+    restore_stock_files "$ST/manifest-$1.txt"
     remove_files "$ST/manifest-$1.txt"
-    rm -f "$ST/manifest-$1.txt" "$ST/$1.commit" "$ST/$1.fp"
+    rm -f "$ST/manifest-$1.txt" "$ST/$1.fp"
     rm -rf "${STG:?}/$1"
 }
 
-# Boot into plain Plasma while the Windows 7 session is broken, and back.
-# Covers the preselected session on the login screen and automatic login.
-# $ST/session-fallback lists the SDDM files whose autologin session changed.
-session_fallback() { # on|off
-    local f
-    if [ "$1" = on ]; then
-        [ -e "$ST/session-fallback" ] && return 0
-        [ -f /usr/share/wayland-sessions/plasma.desktop ] || return 0
-        : >"$ST/session-fallback"
-        for f in /etc/sddm.conf.d/*.conf /etc/sddm.conf; do
-            [ -f "$f" ] || continue
-            if [ "$(kreadconfig6 --file "$f" --group Autologin --key Session 2>/dev/null)" = aerothemeplasma.desktop ]; then
-                kwriteconfig6 --file "$f" --group Autologin --key Session plasma.desktop
-                echo "$f" >>"$ST/session-fallback"
-            fi
-        done
-        set_last_session /usr/share/wayland-sessions/plasma.desktop
-    elif [ "$1" = off ] && [ -e "$ST/session-fallback" ]; then
-        while IFS= read -r f; do
-            [ -f "$f" ] && kwriteconfig6 --file "$f" --group Autologin --key Session aerothemeplasma.desktop
-        done <"$ST/session-fallback"
-        set_last_session "$ATP_SESSION_FILE"
-        rm -f "$ST/session-fallback"
-    fi
-    return 0
+stock_desktop() {
+    local entry name
+    w7n_session_fallback on || warn "could not select stock Plasma in SDDM"
+    STOCK_READY=0
+    STOCK_PACKAGE=()
+    STOCK_VERSION=()
+    for entry in "${ATP_COMPONENTS[@]}"; do
+        case "${entry##*|}" in app|data) continue ;; esac
+        name=${entry%%|*}
+        quarantine "$name"
+    done
 }
-set_last_session() { # session file
-    local shome
-    shome=$(getent passwd sddm | cut -d: -f6)
-    [ -n "$shome" ] && [ -d "$shome" ] || return 0
-    kwriteconfig6 --file "$shome/state.conf" --group Last --key Session "$1"
-    chown sddm:sddm "$shome/state.conf" 2>/dev/null || true
+
+save_generation() {
+    local entry name kind file
+    SNAPSHOT=$(mktemp -d "$W7N_STATE/.generation.XXXXXX")
+    mkdir "$SNAPSHOT/state"
+    cp -a --reflink=auto "$STG" "$SNAPSHOT/stage"
+    for file in branch fingerprint revision last-build explorer-patch; do
+        if [ -f "$ST/$file" ]; then cp -a "$ST/$file" "$SNAPSHOT/state/"; fi
+    done
+    for entry in "${ATP_COMPONENTS[@]}"; do
+        name=${entry%%|*}
+        kind=${entry##*|}
+        for file in "$name.commit" "$name.fp" "manifest-$name.txt"; do
+            if [ -f "$ST/$file" ]; then cp -a "$ST/$file" "$SNAPSHOT/state/"; fi
+        done
+        if [ "$kind" != app ] && [ ! -d "$SNAPSHOT/stage/$name" ]; then
+            rm -rf -- "$SNAPSHOT"
+            SNAPSHOT=""
+            return 1
+        fi
+    done
+}
+
+commit_generation() {
+    [ -n "$SNAPSHOT" ] || return 0
+    local previous=$W7N_STATE/previous
+    chmod 755 "$SNAPSHOT"
+    rm -rf -- "$previous"
+    mv -- "$SNAPSHOT" "$previous"
+    SNAPSHOT=""
+}
+
+restore_generation() {
+    local previous=$W7N_STATE/previous entry name kind file
+    [ "$(cat "$previous/state/fingerprint" 2>/dev/null || true)" = "$FP" ] ||
+        die "$(t 'There is no previous Aero build for the installed KDE/Qt versions.' 'Kurulu KDE/Qt sürümleri için önceki bir Aero derlemesi yok.')"
+    for entry in "${ATP_COMPONENTS[@]}"; do
+        name=${entry%%|*}
+        kind=${entry##*|}
+        if [ "$kind" != app ] && [ ! -d "$previous/stage/$name" ]; then
+            die "incomplete Aero snapshot: $name"
+        fi
+    done
+    for entry in "${ATP_COMPONENTS[@]}"; do
+        name=${entry%%|*}
+        [ -d "$previous/stage/$name" ] || continue
+        sync_stage "$name" "$previous/stage/$name" || return 1
+        rm -rf -- "$STG/$name" "$STG/$name".w7n-orig*
+        cp -a --reflink=auto "$previous/stage/$name" "$STG/"
+        for file in "$previous/stage/$name".w7n-orig*; do
+            if [ -d "$file" ]; then cp -a --reflink=auto "$file" "$STG/"; fi
+        done
+        for file in "$name.commit" "$name.fp"; do
+            if [ -f "$previous/state/$file" ]; then cp -a "$previous/state/$file" "$ST/"; fi
+        done
+        update_manifest "$name"
+    done
+    for file in branch fingerprint revision last-build explorer-patch; do
+        if [ -f "$previous/state/$file" ]; then cp -a "$previous/state/$file" "$ST/"; fi
+    done
+    echo ok >"$ST/status"
+    rm -f "$ST/needs-rebuild" "$ST/failed"
+    w7n_session_fallback off
+    msg "$(t 'Previous Aero build restored. Log out and back in.' 'Önceki Aero derlemesi geri yüklendi. Oturumu kapatıp yeniden aç.')"
 }
 
 # ---------------------------------------------------------------- main
-if [ "$MODE" != --sync ]; then
-    if [ "$SUPPORTED" = 1 ]; then
-        msg "AeroThemePlasma: Plasma $MM ($BRANCH)"
-    else
-        warn "$(t "AeroThemePlasma has no branch for Plasma $MM yet; trying $BRANCH" \
-            "AeroThemePlasma'nın Plasma $MM dalı henüz yok; $BRANCH deneniyor")"
+if [ "$MODE" = --hook ]; then
+    if [ "$OLD_FP" != "$FP" ]; then
+        touch "$ST/needs-rebuild"
+        echo fallback >"$ST/status"
+        stock_desktop
+        systemctl start --no-block win7nux-heal.service || warn "Aero rebuild will retry via the maintenance timer"
+        msg "$(t 'The Aero rebuild is queued. Plasma is available at login.' 'Aero derlemesi sıraya alındı. Giriş ekranında Plasma oturumu hazır.')"
+    elif [ "$(cat "$ST/status" 2>/dev/null || true)" = ok ]; then
+        w7n_session_fallback off
+    fi
+    exit 0
+fi
+
+if [ "$MODE" = --rollback ]; then
+    restore_generation
+    exit
+fi
+
+if [ "$MODE" = --sync ]; then
+    if [ "$OLD_FP" != "$FP" ] || [ "$(cat "$ST/status" 2>/dev/null || true)" != ok ]; then
+        die "$(t 'A compatible Aero build is pending. Use win7nux rebuild to retry.' 'Uyumlu Aero derlemesi bekleniyor. Yeniden denemek için win7nux rebuild komutunu kullan.')"
+    fi
+elif [ "$SUPPORTED" = 0 ]; then
+    touch "$ST/needs-rebuild"
+    echo fallback >"$ST/status"
+    if [ "$OLD_FP" != "$FP" ]; then stock_desktop; fi
+    warn "$(t "A compatible Aero build for Plasma $MM is pending. Use the Plasma session at login." \
+        "Plasma $MM için uyumlu Aero derlemesi bekleniyor. Giriş ekranında Plasma oturumunu kullan.")"
+    case "$MODE" in --hook|--heal) exit 0 ;; *) exit 1 ;; esac
+else
+    msg "AeroThemePlasma: Plasma $MM ($BRANCH)"
+    if [ "$OLD_FP" = "$FP" ] && [ "$(cat "$ST/status" 2>/dev/null || true)" = ok ]; then
+        save_generation || warn "Aero snapshot is incomplete"
     fi
 fi
 
@@ -402,6 +557,9 @@ failed() { # name kind
     if [ "$2" = app ]; then APP_FAILED+=("$1"); else FAILED+=("$1"); fi
 }
 SYNCED_ICONS=0
+CHANGED=0
+REVISION=$(cat "$W7N_PREFIX/VERSION" 2>/dev/null || true)
+[ "$REVISION" = "$(cat "$ST/revision" 2>/dev/null || true)" ] || CHANGED=1
 TOTAL=${#ATP_COMPONENTS[@]}
 i=0
 for entry in "${ATP_COMPONENTS[@]}"; do
@@ -409,19 +567,11 @@ for entry in "${ATP_COMPONENTS[@]}"; do
     i=$((i + 1))
 
     if [ "$MODE" = --sync ]; then
-        if [ -d "$STG/$name" ]; then
-            local_fixes "$name"
+        if [ -d "$STG/$name" ] && { [ "$kind" = data ] || [ "$(cat "$ST/$name.fp" 2>/dev/null || true)" = "$FP" ]; }; then
             sync_stage "$name" || failed "$name" "$kind"
+        elif [ "$kind" != app ]; then
+            failed "$name" "$kind"
         fi
-        continue
-    fi
-
-    # A libplasma fork from an older Plasma branch would not match the
-    # installed Plasma libraries; keep the distribution's libplasma then.
-    if [ "$name" = libplasma ] && [ "$SUPPORTED" = 0 ]; then
-        quarantine libplasma
-        info "[$i/$TOTAL] libplasma: $(t 'skipped (no matching branch)' 'atlandı (uygun dal yok)')"
-        FAILED+=("$name")
         continue
     fi
 
@@ -430,6 +580,10 @@ for entry in "${ATP_COMPONENTS[@]}"; do
     if ! fetch_src "$name" "$url" || ! tip=$(target_commit "$name" "$mode"); then
         info "[$i/$TOTAL] $name: $(t 'download failed' 'indirilemedi')"
         failed "$name" "$kind"
+        if [ "$compiled" = 1 ] && [ "$kind" != app ] &&
+            [ "$(cat "$ST/$name.fp" 2>/dev/null || true)" != "$FP" ]; then
+            quarantine "$name"
+        fi
         continue
     fi
     cur=$(cat "$ST/$name.commit" 2>/dev/null || true)
@@ -442,6 +596,10 @@ for entry in "${ATP_COMPONENTS[@]}"; do
     [ "$tip" = "$cur" ] || need=1
     [ "$abi_changed" = 1 ] && need=1
     [ "$MODE" = --force ] && need=1
+    if [ "$name" = linux-explorer ]; then
+        explorer_patch=$(sha256sum "$W7N_PREFIX/config/explorer/10-win7nux-center.patch" | cut -d' ' -f1)
+        [ "$explorer_patch" = "$(cat "$ST/explorer-patch" 2>/dev/null || true)" ] || need=1
+    fi
 
     if [ "$need" = 1 ]; then
         printf '    [%d/%d] %s ... ' "$i" "$TOTAL" "$name"
@@ -451,18 +609,18 @@ for entry in "${ATP_COMPONENTS[@]}"; do
             ok=1
         elif [ "$abi_changed" = 0 ] && build_commit "$name" "$tip" "$extra" 1; then
             ok=1
-        elif [ -n "$cur" ] && [ "$cur" != "$tip" ] && build_commit "$name" "$cur" "$extra" 1; then
+        elif [[ "$OLD_FP" == "$BRANCH "* && -n "$cur" && "$cur" != "$tip" ]] &&
+            build_commit "$name" "$cur" "$extra" 1; then
             ok=1
             tip=$cur
         fi
         if [ "$ok" = 1 ]; then
+            CHANGED=1
             rm -rf "${STG:?}/$name.old"
             [ -d "$STG/$name" ] && mv "$STG/$name" "$STG/$name.old"
             mv "$STG/$name.new" "$STG/$name"
             rm -rf "${STG:?}/$name.old" "${STG:?}/$name.w7n-orig" "${STG:?}/$name.w7n-orig-seventasks" \
                 "${STG:?}/$name.w7n-orig-desktop"
-            echo "$tip" >"$ST/$name.commit"
-            echo "$FP" >"$ST/$name.fp"
             echo "$(t ok tamam) ($((SECONDS - start)) s)"
         else
             echo "$(t FAILED BAŞARISIZ)"
@@ -478,6 +636,9 @@ for entry in "${ATP_COMPONENTS[@]}"; do
     local_fixes "$name"
     if sync_stage "$name"; then
         update_manifest "$name"
+        echo "$tip" >"$ST/$name.commit"
+        echo "$FP" >"$ST/$name.fp"
+        if [ "$name" = linux-explorer ]; then echo "$explorer_patch" >"$ST/explorer-patch"; fi
         [ "$name" = aeroshell-workspace ] && run update-mime-database /usr/share/mime
         [ "$name" = aerothemeplasma-icons ] && SYNCED_ICONS=1
     else
@@ -496,8 +657,9 @@ fi
 
 echo "$BRANCH" >"$ST/branch"
 echo "$FP" >"$ST/fingerprint"
+echo "$REVISION" >"$ST/revision"
 date '+%F %T' >"$ST/last-build"
-[ "$MODE" = --hook ] && rm -f "$W7N_STATE/allow-plasma-upgrade"
+if [ "$CHANGED" = 1 ]; then commit_generation; fi
 
 if [ "${#FAILED[@]}" -eq 0 ] && [ "$SUPPORTED" = 1 ]; then
     if [ "${#APP_FAILED[@]}" -eq 0 ]; then
@@ -512,7 +674,7 @@ if [ "${#FAILED[@]}" -eq 0 ] && [ "$SUPPORTED" = 1 ]; then
     fi
     echo ok >"$ST/status"
     if [ -e "$ST/session-fallback" ]; then
-        session_fallback off
+        w7n_session_fallback off
         notify_users "$(t 'Windows 7 look restored' 'Windows 7 görünümü geri geldi')" \
             "$(t 'Log out and back in to use it.' 'Kullanmak için oturumu kapatıp yeniden aç.')"
     fi
@@ -533,8 +695,13 @@ critical=0
 for name in "${FAILED[@]}"; do
     case "$name" in libplasma|aerothemeplasma|smod|aeroshell-kwin-components|aeroshell-workspace) critical=1 ;; esac
 done
-if [ "$critical" = 1 ] && [ "$MODE" != --install ]; then
-    session_fallback on
+if [ "$critical" = 1 ]; then
+    w7n_session_fallback on
+    if [ "$OLD_FP" != "$FP" ]; then
+        # A partially updated Aero desktop should not be offered alongside
+        # the stock session. Keep data and standalone programs available.
+        stock_desktop
+    fi
     notify_users "$(t 'Windows 7 look paused' 'Windows 7 görünümü geçici olarak kapalı')" \
         "$(t 'The last KDE update broke parts of AeroThemePlasma. Plain Plasma is used until a fix arrives; Win7Nux retries automatically.' \
             'Son KDE güncellemesi AeroThemePlasma parçalarını bozdu. Düzeltme gelene kadar düz Plasma açılacak; Win7Nux kendiliğinden yeniden deniyor.')" \

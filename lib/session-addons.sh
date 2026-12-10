@@ -7,9 +7,20 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/common.sh"
 
 mode=${1:-reload}
+refresh_gadgets() {
+    local user_gadgets=${XDG_DATA_HOME:-$HOME/.local/share}/plasma/plasmoids gadget destination
+    for gadget in /usr/local/share/plasma/plasmoids/org.win7nux.gadget.*/; do
+        destination=$user_gadgets/$(basename "$gadget")
+        # User packages take precedence over the installed ones.
+        [ -d "$destination" ] || continue
+        rsync -rlptc --omit-dir-times -- "$gadget" "$destination/"
+    done
+}
 case "$mode" in
-    start|reload) ;;
-    *) die "usage: $0 start|reload" ;;
+    start) ;;
+    reload) refresh_gadgets ;;
+    refresh-gadgets) refresh_gadgets; exit 0 ;;
+    *) die "usage: $0 start|reload|refresh-gadgets" ;;
 esac
 
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$UID}

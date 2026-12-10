@@ -235,25 +235,12 @@ if command -v gsettings >/dev/null 2>&1 && grep -qx org.gnome.desktop.interface 
     gs color-scheme default
 fi
 
-# ----------------------------------------------------------- lightness
-# File indexing off, its search runner off, background services nobody needs
-# on a Windows 7 desktop off. Hardware services (network, bluetooth, power,
-# printers, disks) stay on.
-kw --file baloofilerc --group "Basic Settings" --key Indexing-Enabled false
-command -v balooctl6 >/dev/null 2>&1 && balooctl6 disable >/dev/null 2>&1
-kw --file krunnerrc --group Plugins --key baloosearchEnabled false
-for m in baloosearchmodule donationmessage browserintegrationreminder plasma_accentcolor_service \
-    lookandfeelautoswitcher appmenu smbwatcher remotenotifier wpad_detector kded_accounts kded_plasma_welcome; do
-    kw --file kded5rc --group "Module-$m" --key autoload false
-done
-hide_autostart() { # desktop file name
-    [ -e "/etc/xdg/autostart/$1" ] || return 0
-    mkdir -p "$CFG/autostart"
-    printf '[Desktop Entry]\nHidden=true\n' >"$CFG/autostart/$1"
-}
-hide_autostart org.kde.discover.notifier.desktop
-hide_autostart baloo_file.desktop
-[ -e "$CFG/kuprc" ] || hide_autostart kup-daemon.desktop
+# ------------------------------------------------------------ profile
+if [ -n "${2:-}" ]; then
+    bash "$HERE/profile.sh" "$2" || exit 1
+elif [ ! -f "$STATE_DIR/profile" ] && [ ! -f "$STATE_DIR/first-login.done" ]; then
+    bash "$HERE/profile.sh" daily || exit 1
+fi
 
 # ------------------------------------------------------------ desktop
 DESK=$(xdg-user-dir DESKTOP 2>/dev/null || true)
@@ -280,7 +267,7 @@ fi
 # item open in it. The browser is set once, keeping the previous one for
 # uninstall.sh; a browser picked later stays. Skipped while Waterfox is not
 # installed; while it runs, the look is skipped with a note on how to put it in later.
-if [ -x "$WATERFOX_DIR/waterfox" ]; then
+if [ "${1:-}" = waterfox ] && [ -x "$WATERFOX_DIR/waterfox" ]; then
     bash "$HERE/waterfox.sh" --auto ||
         warn "$(t 'Waterfox: not themed; run later: win7nux waterfox' 'Waterfox: temalanmadı; sonra çalıştır: win7nux waterfox')"
     if [ ! -e "$STATE_DIR/browser.prev" ]; then

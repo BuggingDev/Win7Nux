@@ -4,11 +4,14 @@ set -uo pipefail
 
 # shellcheck source=../lib/common.sh
 . /usr/local/lib/win7nux/common.sh
+. "$W7N_PREFIX/recovery.sh"
 
 as_root() { if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi; }
 not_root() {
     [ "$(id -u)" -ne 0 ] || die "$(t 'run this as your normal user (without sudo)' 'bunu sudo olmadan, kendi kullanıcınla çalıştır')"
 }
+st=$W7N_STATE/state
+managed_aero() { [ -f "$st/user" ] && ! w7n_is_wsl; }
 
 usage() {
     cat <<EOF
@@ -16,12 +19,15 @@ win7nux $(cat "$W7N_PREFIX/VERSION" 2>/dev/null)
 
   win7nux status                 $(t 'show versions and the last build result' 'sürümleri ve son derleme sonucunu göster')
   win7nux repair                 $(t 'write the Windows 7 settings again and reinstall the last build' 'Windows 7 ayarlarını yeniden yaz, son derlemeyi yeniden kur')
+  win7nux rollback [--addons]    $(t 'restore the previous compatible Aero or addon build' 'önceki uyumlu Aero derlemesini veya araçları geri yükle')
+  win7nux profile [daily|light]  $(t 'switch the desktop profile' 'masaüstü profilini değiştir')
+  win7nux widgets export FILE    $(t 'save Win7Nux gadget settings' 'Win7Nux araç ayarlarını kaydet')
+  win7nux widgets import FILE    $(t 'apply saved Win7Nux gadget settings' 'kaydedilen Win7Nux araç ayarlarını uygula')
   win7nux rebuild                $(t 'rebuild AeroThemePlasma from the latest sources' 'AeroThemePlasma'"'"'yı en yeni kaynaktan yeniden derle')
   win7nux update                 $(t 'update Win7Nux itself and AeroThemePlasma' 'Win7Nux'"'"'u ve AeroThemePlasma'"'"'yı güncelle')
   win7nux fonts [DIR]            $(t 'install Segoe UI etc. from DIR or a Windows partition' 'Segoe UI vb. yazı tiplerini DIR klasöründen ya da Windows bölümünden kur')
   win7nux waterfox               $(t 'Waterfox in the Aero frame with the old Chrome look (Geckium)' 'Waterfox'"'"'u eski Chrome görünümüyle Aero çerçevesine al (Geckium)')
   win7nux waterfox --undo        $(t 'take Waterfox out of the Aero frame again' 'Waterfox'"'"'u Aero çerçevesinden geri al')
-  win7nux allow-plasma-upgrade   $(t 'let one paused Plasma upgrade through' 'bekletilen Plasma güncellemesine bir kez izin ver')
   win7nux log                    $(t 'show the last build log' 'son derleme kaydını göster')
   win7nux uninstall              $(t 'remove Win7Nux and AeroThemePlasma' 'Win7Nux ve AeroThemePlasma'"'"'yı kaldır')
 EOF
@@ -31,29 +37,62 @@ cmd=${1:-help}
 [ $# -gt 0 ] && shift
 case "$cmd" in
     status)
-        st=$W7N_STATE/state
         echo "Win7Nux:          $(cat "$W7N_PREFIX/VERSION" 2>/dev/null || echo '?')"
         echo "KDE Plasma:       $(pacman -Q plasma-workspace 2>/dev/null | awk '{print $2}')"
-        echo "AeroThemePlasma:  $(cat "$st/branch" 2>/dev/null || echo '?')"
         if [ -x /usr/local/bin/run7 ]; then
             echo "Run7:             $(/usr/local/bin/run7 --version) ($(cat "$st/run7-version" 2>/dev/null || echo '?'))"
         fi
-        echo "$(t 'Status:          ' 'Durum:           ') $(cat "$st/status" 2>/dev/null || echo '?')  ($(t 'last build' 'son derleme'): $(cat "$st/last-build" 2>/dev/null || echo '-'))"
-        if [ -s "$st/failed" ]; then
-            echo "$(t 'Failed parts:    ' 'Derlenemeyen:    ') $(tr '\n' ' ' <"$st/failed")"
+        profile=$("$W7N_PREFIX/profile.sh" status)
+        case "$profile" in daily) profile=$(t Daily Günlük) ;; light) profile=$(t Light Hafif) ;; esac
+        printf '%-18s%s\n' "$(t 'Profile:' 'Profil:')" "$profile"
+        if [ -s "$W7N_STATE/addons-previous/revision" ]; then
+            printf '%-18s%s\n' "$(t 'Previous addons:' 'Önceki araçlar:')" "$(cat "$W7N_STATE/addons-previous/revision")"
         fi
-        [ -e "$W7N_STATE/allow-plasma-upgrade" ] && t 'A Plasma upgrade is allowed once.' 'Bir Plasma güncellemesine bir kez izin verildi.' && echo
-        for c in "${ATP_COMPONENTS[@]}"; do
-            n=${c%%|*}
-            printf '  %-28s %s\n' "$n" "$(cut -c1-12 "$st/$n.commit" 2>/dev/null || echo '-')"
-        done
+        if managed_aero; then
+            printf '%-18s%s\n' "AeroThemePlasma:" "$(cat "$st/branch" 2>/dev/null || echo '-')"
+            printf '%-18s%s\n' "$(t 'Status:' 'Durum:')" "$(cat "$st/status" 2>/dev/null || echo '-')"
+            if [ -s "$st/failed" ]; then
+                printf '%-18s%s\n' "$(t 'Failed parts:' 'Derlenemeyen:')" "$(xargs <"$st/failed")"
+            fi
+            fp=$(w7n_abi_fingerprint "Plasma/$(plasma_mm)")
+            if [ "$(cat "$W7N_STATE/previous/state/fingerprint" 2>/dev/null || true)" = "$fp" ]; then
+                printf '%-18s%s\n' "$(t 'Previous Aero:' 'Önceki Aero:')" "$(cat "$W7N_STATE/previous/state/last-build" 2>/dev/null || echo '-')"
+            fi
+        elif w7n_is_wsl; then
+            printf '%-18s%s\n' "$(t 'Installation:' 'Kurulum:')" "$(t 'WSL desktop addons' 'WSL masaüstü araçları')"
+        fi
         ;;
     repair)
         not_root
-        "$W7N_PREFIX/apply-user.sh" && as_root "$W7N_PREFIX/build-atp.sh" --sync &&
-            msg "$(t 'Done. Log out and back in.' 'Tamam. Oturumu kapatıp yeniden aç.')"
+        if managed_aero; then
+            as_root "$W7N_PREFIX/build-atp.sh" --sync && "$W7N_PREFIX/apply-user.sh" &&
+                msg "$(t 'Done. Log out and back in.' 'Tamam. Oturumu kapatıp yeniden aç.')"
+        else
+            "$W7N_PREFIX/session-addons.sh" reload
+        fi
+        ;;
+    rollback)
+        case "${1:-}" in
+            ''|--addons) ;;
+            *) die "usage: win7nux rollback [--addons]" ;;
+        esac
+        if managed_aero && [ "${1:-}" != --addons ]; then
+            as_root "$W7N_PREFIX/build-atp.sh" --rollback
+        else
+            not_root
+            as_root "$W7N_PREFIX/root-setup.sh" addons-rollback && "$W7N_PREFIX/session-addons.sh" reload
+        fi
+        ;;
+    profile)
+        exec "$W7N_PREFIX/profile.sh" "$@"
+        ;;
+    widgets)
+        not_root
+        [ $# -eq 2 ] || die "usage: win7nux widgets export|import FILE"
+        exec /usr/local/bin/win7nux-center --widgets "$@"
         ;;
     rebuild)
+        managed_aero || die "$(t 'Use win7nux update to rebuild the desktop addons.' 'Masaüstü araçlarını yeniden derlemek için win7nux update kullan.')"
         as_root "$W7N_PREFIX/build-atp.sh" --force
         ;;
     update)
@@ -80,15 +119,14 @@ case "$cmd" in
         bash "$W7N_PREFIX/waterfox.sh" "$@"
         ;;
     allow-plasma-upgrade)
-        as_root touch "$W7N_STATE/allow-plasma-upgrade" &&
-            msg "$(t 'The next Plasma upgrade will not be paused. Update now (sudo pacman -Syu).' \
-                'Sıradaki Plasma güncellemesi bekletilmeyecek. Şimdi güncelle (sudo pacman -Syu).')"
+        msg "$(t 'System updates continue automatically while Aero support is pending.' 'Aero desteği beklenirken sistem güncellemeleri otomatik devam eder.')"
         ;;
     log)
         ${PAGER:-less} "$W7N_LOG_DIR/build.log"
         ;;
     uninstall)
         not_root
+        managed_aero || die "$(t 'This command requires a native Win7Nux installation.' 'Bu komut yerel Win7Nux kurulumu gerektirir.')"
         exec "$W7N_PREFIX/uninstall.sh" "$@"
         ;;
     help|-h|--help)

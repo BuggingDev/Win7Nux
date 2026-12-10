@@ -38,11 +38,15 @@ Gemini can:
 - open and search things as the launcher does, list folders and read files
 - create up to 10,000 new files or folders in a single batch. A new file can
   contain text, so “save this as a new note here” and “create 52 `sa.txt`
-  files here” both work. Run7 numbers new names around existing entries.
+  files here” both work. Run7 shows the destination, count and sample new names before creating a batch.
 - find files by partial name or glob across subfolders, or list the largest
   files under the current folder
 - copy a selection of files and folders, move items within a filesystem, or
-  rename an item. Moves and renames have one confirmation for the batch.
+  rename an item. Bulk copies, moves and renames show a single confirmation with the destination.
+- preview a batch before running it and undo recent Run7 file operations. Try “what files did
+  you change?” or “undo the last file operation.” Undo sends unchanged new or copied files to the
+  Recycle Bin and can return moved items to their original paths when those paths are free.
+  The history holds up to eight operations on the local account.
 - compress selected files and folders into a newly named ZIP archive
 - extract archives (zip, tar, 7z and the others bsdtar reads), never over what
   is already there
@@ -67,8 +71,8 @@ Gemini can:
 Gemini cannot click or type inside an app; for more than starting it, it uses
 the app's own command line.
 
-What only reads, or makes something new, runs at once, with a line saying what
-was done. Run7 rates every command before it runs: one that deletes,
+Reads and single-file creation run at once, with an activity line.
+Run7 rates every command before it runs: one that deletes,
 overwrites, uninstalls or changes the system waits on a card that shows the
 command, the folder it runs in and what it would harm. Deleting folders with
 everything in them, or what the system or your files need (`rm -rf /`,

@@ -5,10 +5,14 @@
     - frameless body with the gadget's own artwork
     - on hover, a small vertical strip at the right edge: close, larger/smaller
       size (where the gadget has one), options (where it has some), drag grip
-    - drag the body or the grip to move the gadget anywhere on the desktop
+    - drag the body or the grip to move the gadget anywhere on the desktop; a
+      drag that starts on one of the gadget's own buttons moves it too, and a
+      click there still reaches the button
     - right click: Add gadgets..., Move, Always on top, Size, Opacity, Options,
       Close gadget (Windows 7's order)
     - opacity (20-100 %) applies while the pointer is not over the gadget
+    - the desktop's box for the gadget follows its size, smaller as well as
+      larger
 
     SPDX-License-Identifier: MIT
 */
@@ -30,7 +34,8 @@ Item {
     property bool sizeToggle: false
     property bool hasOptions: false
     readonly property bool large: sizeToggle && Plasmoid.configuration.large
-    readonly property bool hovered: hover.hovered || moving || dragArea.drag
+    readonly property bool dragging: bodyDrag.active || gripArea.drag
+    readonly property bool hovered: hover.hovered || moving || dragging
     readonly property real stripWidth: 19 * u
     property bool moving: false
     default property alias content: body.data
@@ -58,15 +63,36 @@ Item {
         // no press-and-hold edit handles: gadgets have their own strip
         if (cont)
             cont.editModeCondition = 1; // ItemContainer.Manual
+        fitContainer();
     })
 
-    function setLarge(value) {
-        if (!sizeToggle || value === Plasmoid.configuration.large)
+    // The desktop's layout only ever grows a box to its item's minimum size,
+    // so a gadget made smaller kept its larger box: an empty part that held
+    // it back from the right and bottom edges of the screen and took the space
+    // beside it. The box is set to the gadget's size, rounded up to the
+    // layout's cells, whenever that changes.
+    function fitContainer() {
+        if (!cont || !cont.layout || dragging || moving)
             return;
-        if (cont && cont.layout && cont.layout.itemIsManaged(cont))
+        const cw = cont.layout.cellWidth > 0 ? cont.layout.cellWidth : 1;
+        const ch = cont.layout.cellHeight > 0 ? cont.layout.cellHeight : 1;
+        const w = Math.ceil((implicitWidth + cont.leftPadding + cont.rightPadding) / cw) * cw;
+        const h = Math.ceil((implicitHeight + cont.topPadding + cont.bottomPadding) / ch) * ch;
+        if (cont.width === w && cont.height === h)
+            return;
+        if (cont.layout.itemIsManaged(cont))
             cont.layout.releaseSpace(cont);
-        Plasmoid.configuration.large = value;
-        Qt.callLater(() => { if (cont && cont.layout) cont.layout.positionItem(cont); });
+        cont.width = w;
+        cont.height = h;
+        // back inside the screen and clear of other gadgets, then saved
+        cont.layout.positionItem(cont);
+    }
+    onImplicitWidthChanged: Qt.callLater(fitContainer)
+    onImplicitHeightChanged: Qt.callLater(fitContainer)
+
+    function setLarge(value) {
+        if (sizeToggle && value !== Plasmoid.configuration.large)
+            Plasmoid.configuration.large = value;
     }
     function showOptions() { Plasmoid.internalAction("configure").trigger(); }
     function closeGadget() { Plasmoid.internalAction("remove").trigger(); }
@@ -78,47 +104,41 @@ Item {
 
     HoverHandler { id: hover }
 
-    // Drag to move, right click for the menu (under the gadget's own controls)
+    // Moving, from the body, the grip or the menu's Move: the box leaves the
+    // layout's grid while it moves and goes back where it was let go
+    property point moveOrigin
+    function beginMove() {
+        if (!cont || Plasmoid.immutable)
+            return false;
+        if (cont.layout && cont.layout.itemIsManaged(cont))
+            cont.layout.releaseSpace(cont);
+        moveOrigin = Qt.point(cont.x, cont.y);
+        return true;
+    }
+    function placeAt(x, y) { // kept inside the desktop
+        const lay = cont.parent;
+        cont.x = Math.max(0, Math.min(x, (lay ? lay.width : 1e6) - cont.width));
+        cont.y = Math.max(0, Math.min(y, (lay ? lay.height : 1e6) - cont.height));
+    }
+    function endMove() {
+        if (cont && cont.layout)
+            cont.layout.positionItem(cont);
+        Qt.callLater(fitContainer);
+    }
+
+    // Right click for the menu. A left press is taken here as well, or it
+    // would fall through to the desktop and start a selection there; the
+    // drag below takes it over once the pointer moves.
     MouseArea {
-        id: dragArea
-        property bool drag: false
-        property point start
-        property point origin
+        id: menuArea
         anchors.fill: body
         acceptedButtons: Qt.LeftButton | Qt.RightButton
-        preventStealing: true
-        cursorShape: drag ? Qt.SizeAllCursor : Qt.ArrowCursor
         onPressed: mouse => {
             if (mouse.button === Qt.RightButton) {
-                menu.visualParent = dragArea;
+                menu.visualParent = menuArea;
                 menu.open(mouse.x, mouse.y);
-                return;
             }
-            start = mapToItem(null, mouse.x, mouse.y);
-            origin = cont ? Qt.point(cont.x, cont.y) : Qt.point(0, 0);
         }
-        onPositionChanged: mouse => frame.dragTo(mapToItem(null, mouse.x, mouse.y), this)
-        onReleased: frame.dragEnd(this)
-    }
-    function dragTo(p, area) {
-        if (!cont || Plasmoid.immutable || !(area.pressedButtons & Qt.LeftButton))
-            return;
-        const dx = p.x - area.start.x, dy = p.y - area.start.y;
-        if (!area.drag && Math.abs(dx) + Math.abs(dy) < Qt.styleHints.startDragDistance)
-            return;
-        if (!area.drag) {
-            area.drag = true;
-            if (cont.layout && cont.layout.itemIsManaged(cont))
-                cont.layout.releaseSpace(cont);
-        }
-        const lay = cont.parent;
-        cont.x = Math.max(0, Math.min(area.origin.x + dx, (lay ? lay.width : 1e6) - cont.width));
-        cont.y = Math.max(0, Math.min(area.origin.y + dy, (lay ? lay.height : 1e6) - cont.height));
-    }
-    function dragEnd(area) {
-        if (area.drag && cont && cont.layout)
-            cont.layout.positionItem(cont);
-        area.drag = false;
     }
 
     Item {
@@ -127,6 +147,24 @@ Item {
         height: frame.bodyHeight
         opacity: frame.hovered ? 1 : Math.max(0.2, Plasmoid.configuration.opacity / 100)
         Behavior on opacity { NumberAnimation { duration: Kirigami.Units.shortDuration } }
+
+        // A handler rather than a mouse area: it also sees presses that the
+        // gadget's own controls take (the calendar's pages, the media
+        // buttons) and takes them over only once the pointer has moved past
+        // the drag distance, so a click still reaches the control
+        DragHandler {
+            id: bodyDrag
+            target: null
+            acceptedButtons: Qt.LeftButton
+            enabled: !Plasmoid.immutable && !frame.moving
+            cursorShape: Qt.SizeAllCursor
+            onActiveChanged: active ? frame.beginMove() : frame.endMove()
+            onActiveTranslationChanged: {
+                if (active && frame.cont)
+                    frame.placeAt(frame.moveOrigin.x + activeTranslation.x,
+                                  frame.moveOrigin.y + activeTranslation.y);
+            }
+        }
     }
 
     // ---------------------------------------------------------------- strip
@@ -272,16 +310,32 @@ Item {
                     id: gripArea
                     property bool drag: false
                     property point start
-                    property point origin
                     anchors.fill: parent
                     preventStealing: true
                     cursorShape: Qt.SizeAllCursor
                     onPressed: mouse => {
                         start = mapToItem(null, mouse.x, mouse.y);
-                        origin = cont ? Qt.point(cont.x, cont.y) : Qt.point(0, 0);
+                        drag = false;
                     }
-                    onPositionChanged: mouse => frame.dragTo(mapToItem(null, mouse.x, mouse.y), this)
-                    onReleased: frame.dragEnd(this)
+                    onPositionChanged: mouse => {
+                        const p = mapToItem(null, mouse.x, mouse.y);
+                        const dx = p.x - start.x, dy = p.y - start.y;
+                        if (!drag) {
+                            if (Math.abs(dx) + Math.abs(dy) < Qt.styleHints.startDragDistance
+                                || !frame.beginMove())
+                                return;
+                            drag = true;
+                        }
+                        frame.placeAt(frame.moveOrigin.x + dx, frame.moveOrigin.y + dy);
+                    }
+                    function finish() {
+                        if (drag) {
+                            drag = false;
+                            frame.endMove();
+                        }
+                    }
+                    onReleased: finish()
+                    onCanceled: finish()
                 }
             }
         }
@@ -366,21 +420,23 @@ Item {
             hoverEnabled: true
             z: 1e6
             cursorShape: Qt.SizeAllCursor
+            property bool started: false
+            focus: true // for Escape
             onPositionChanged: mouse => {
-                if (!cont)
+                if (!started)
+                    started = frame.beginMove();
+                if (!started)
                     return;
-                if (cont.layout && cont.layout.itemIsManaged(cont))
-                    cont.layout.releaseSpace(cont);
                 const p = mapToItem(cont.parent, mouse.x, mouse.y);
-                cont.x = Math.max(0, p.x - frame.bodyWidth / 2);
-                cont.y = Math.max(0, p.y - frame.bodyHeight / 2);
+                frame.placeAt(p.x - frame.bodyWidth / 2, p.y - frame.bodyHeight / 2);
             }
-            onClicked: {
-                if (cont && cont.layout)
-                    cont.layout.positionItem(cont);
+            function finish() {
                 frame.moving = false;
+                if (started)
+                    frame.endMove();
             }
-            Keys.onEscapePressed: frame.moving = false
+            onClicked: finish()
+            Keys.onEscapePressed: finish()
         }
     }
 }

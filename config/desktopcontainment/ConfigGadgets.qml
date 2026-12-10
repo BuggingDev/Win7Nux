@@ -322,7 +322,7 @@ Item {
 
     readonly property var opacities: [20, 40, 60, 80, 100]
     // a resizable gadget's sizes, in gadget pixels (panelWidth x panelHeight)
-    readonly property var panelSizes: [[i18n("Small"), 170, 220], [i18n("Medium"), 210, 270], [i18n("Large"), 300, 385]]
+    readonly property var panelSizes: [[i18n("Small"), 180, 302], [i18n("Medium"), 240, 404], [i18n("Large"), 330, 555]]
 
     ColumnLayout {
         id: column
@@ -553,18 +553,6 @@ Item {
                                 text: i18n("Show the whole month")
                                 checked: entry.kind === "calendar" && entry.config.monthView
                                 onToggled: entry.config.monthView = checked
-                            }
-
-                            // the media player's
-                            Item {
-                                visible: entry.kind === "mediaplayer"
-                                implicitWidth: 1
-                            }
-                            CheckBox {
-                                visible: entry.kind === "mediaplayer"
-                                text: i18n("Show the lyrics (looked up on lrclib.net)")
-                                checked: entry.kind === "mediaplayer" && entry.config.showLyrics
-                                onToggled: entry.config.showLyrics = checked
                             }
                         }
                     }

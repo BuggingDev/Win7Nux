@@ -26,16 +26,25 @@ main() {
     bash "$lib/waterfox.sh" --uninstall ||
         die "$(t 'close Waterfox, then run the uninstall again' 'Waterfox'"'"'u kapat, sonra kaldırmayı yeniden çalıştır')"
 
-    # ------------------------------------------------ user settings back
     local cfg=${XDG_CONFIG_HOME:-$HOME/.config}
     local sdir=${XDG_STATE_HOME:-$HOME/.local/state}/win7nux
-    local b=$sdir/backup-original f
-    if [ -d "$b" ]; then
-        while IFS= read -r f; do
-            f=${f#./}
+    local b=$sdir/backup-original f snapshot
+    if [ -d "$b/config" ]; then
+        snapshot=$(mktemp -d "${sdir%/*}/win7nux-before-uninstall.XXXXXX")
+        backup_current_settings "$b" "$cfg" "$snapshot"
+        info "$(t "current settings saved in $snapshot" "güncel ayarlar $snapshot içine kaydedildi")"
+    fi
+
+    # Restore the stock desktop before changing the user's file associations.
+    sudo bash "$(readlink -f "${BASH_SOURCE[0]}")" --root-part ||
+        die "$(t 'system restore failed; fix the error and run the uninstall again' 'sistem geri yüklenemedi; hatayı giderip kaldırmayı yeniden çalıştır')"
+
+    # ------------------------------------------------ user settings back
+    if [ -d "$b/config" ]; then
+        while IFS= read -r -d '' f; do
             mkdir -p "$cfg/$(dirname "$f")"
             cp -a "$b/config/$f" "$cfg/$f"
-        done < <(cd "$b/config" && find . -type f)
+        done < <(cd "$b/config" && find . \( -type f -o -type l \) -printf '%P\0')
         if [ -f "$b/absent.txt" ]; then
             while IFS= read -r f; do
                 [ -n "$f" ] || continue
@@ -70,9 +79,6 @@ main() {
         grep -qs '^Inherits=aero-drop' "$f" && rm -f "$f" && rmdir "${f%/index.theme}" 2>/dev/null
     done
 
-    # ------------------------------------------------------ system part
-    sudo bash "$(readlink -f "${BASH_SOURCE[0]}")" --root-part ||
-        die "$(t "the system part failed; your settings backup stays in $b" "sistem kısmı başarısız; ayar yedeğin $b içinde duruyor")"
     rm -rf "$sdir"
     echo
     msg "$(t 'Win7Nux removed. Reboot to finish.' 'Win7Nux kaldırıldı. Bitirmek için yeniden başlat.')"
@@ -81,6 +87,29 @@ main() {
         info "$(t 'Waterfox stays installed, with your data (to remove it: sudo pacman -Rns waterfox-bin).' \
             'Waterfox verilerinle birlikte kurulu kalır (kaldırmak için: sudo pacman -Rns waterfox-bin).')"
     fi
+}
+
+backup_current_settings() {
+    local original=$1 cfg=$2 snapshot=$3 f source target
+    while IFS= read -r -d '' f; do
+        if [ "$f" = .gtkrc-2.0 ]; then
+            source=$HOME/$f
+            target=$snapshot/$f
+        else
+            source=$cfg/$f
+            target=$snapshot/config/$f
+        fi
+        if [ -e "$source" ] || [ -L "$source" ]; then
+            mkdir -p "$(dirname "$target")"
+            cp -a "$source" "$target"
+        fi
+    done < <(
+        (cd "$original/config" && find . \( -type f -o -type l \) -printf '%P\0')
+        if [ -f "$original/absent.txt" ]; then
+            while IFS= read -r f; do [ -z "$f" ] || printf '%s\0' "$f"; done <"$original/absent.txt"
+        fi
+        if [ -f "$original/gtkrc-2.0" ]; then printf '.gtkrc-2.0\0'; fi
+    )
 }
 
 # sddm_restore GROUP KEY VALUE [fallback]: in every SDDM file under /etc that
@@ -109,9 +138,9 @@ sddm_restore() {
 # Reinstall the exact installed version (from the package cache when
 # possible), so this never becomes a partial upgrade.
 reinstall_pkgs() {
-    local p ver file dir
+    local p ver file dir failed=0
     for p in "$@"; do
-        ver=$(pacman -Q "$p" 2>/dev/null | awk '{print $2}')
+        ver=$(pacman -Q "$p" 2>/dev/null | awk '{print $2}') || continue
         [ -n "$ver" ] || continue
         file=""
         for dir in $(pacman-conf CacheDir 2>/dev/null || echo /var/cache/pacman/pkg/); do
@@ -125,8 +154,10 @@ reinstall_pkgs() {
             pacman -S --noconfirm "$p"; then
             continue
         fi
-        warn "$(t "could not reinstall $p; run: sudo pacman -Syu" "$p yeniden kurulamadı; şunu çalıştır: sudo pacman -Syu")"
+        warn "$(t "could not reinstall $p; run: sudo pacman -Syu $p" "$p yeniden kurulamadı; şunu çalıştır: sudo pacman -Syu $p")"
+        failed=1
     done
+    return "$failed"
 }
 
 # Geckium's loader (root-setup.sh waterfox): remove the files Win7Nux put into
@@ -143,7 +174,8 @@ waterfox_loader_undo() {
 }
 
 root_part() {
-    local st=$W7N_STATE/state f prev shome owned m pkgs
+    local st=$W7N_STATE/state f prev shome owned m pkgs current
+    local manifests=()
     [ "$(id -u)" -eq 0 ] || die "root part needs root"
 
     # updates must no longer rebuild anything
@@ -152,6 +184,51 @@ root_part() {
     rm -f /etc/pacman.d/hooks/10-win7nux-guard.hook /etc/pacman.d/hooks/80-win7nux-hidden-apps.hook \
         /etc/pacman.d/hooks/90-win7nux-rebuild.hook
     systemctl daemon-reload
+
+    # Bring back the file manager while Explorer is still available.
+    if [ -s "$st/dolphin-removed" ]; then
+        pkgs=$(LC_ALL=C sort -u "$st/dolphin-removed" | tr '\n' ' ')
+        info "$(t "reinstalling the file manager: $pkgs" "dosya yöneticisi yeniden kuruluyor: $pkgs")"
+        # shellcheck disable=SC2086  # one word per package
+        pacman -S --needed --noconfirm $pkgs ||
+            die "$(t "could not reinstall $pkgs; run: sudo pacman -Syu $pkgs" "$pkgs yeniden kurulamadı; şunu çalıştır: sudo pacman -Syu $pkgs")"
+    fi
+
+    for m in "$st"/manifest-*.txt; do
+        if [ -f "$m" ]; then manifests+=("$m"); fi
+    done
+    owned=$(mktemp)
+    if ! pacman -Qlq 2>/dev/null | LC_ALL=C sort -u >"$owned"; then
+        rm -f "$owned"
+        die "could not read installed package files"
+    fi
+    if [ "${#manifests[@]}" -gt 0 ]; then
+        if ! pkgs=$(cat "${manifests[@]}" | LC_ALL=C sort -u | LC_ALL=C comm -12 - "$owned" |
+            xargs -r -d '\n' pacman -Qoq -- 2>/dev/null | sort -u | tr '\n' ' '); then
+            rm -f "$owned"
+            die "could not identify packages to reinstall"
+        fi
+        if [ -n "$pkgs" ]; then
+            info "$(t "reinstalling the stock packages: $pkgs" "orijinal paketler yeniden kuruluyor: $pkgs")"
+            # shellcheck disable=SC2086  # one word per package
+            if ! reinstall_pkgs $pkgs; then
+                rm -f "$owned"
+                return 1
+            fi
+        fi
+    fi
+
+    prev=$(cat "$st/previous-dm" 2>/dev/null || true)
+    current=$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")
+    if [ "$current" = sddm.service ] && [ -n "$prev" ] && [ "$prev" != none ] &&
+        [ "$prev" != sddm.service ] && systemctl cat "$prev" >/dev/null 2>&1; then
+        if ! systemctl enable --force "$prev"; then
+            systemctl enable --force sddm.service || warn "could not restore sddm.service"
+            rm -f "$owned"
+            die "could not enable $prev"
+        fi
+        info "login manager: sddm -> $prev"
+    fi
 
     # login screen and login manager: every value Win7Nux set goes back to
     # what it was before (previous-sddm.txt), or is removed
@@ -185,12 +262,6 @@ root_part() {
             [ -e "$st/sddm-config-backup/$f" ] && cp -a "$st/sddm-config-backup/$f" "$shome/.config/$f"
         done
     fi
-    prev=$(cat "$st/previous-dm" 2>/dev/null || true)
-    if [ -n "$prev" ] && [ "$prev" != none ] && [ "$prev" != sddm.service ] && systemctl cat "$prev" >/dev/null 2>&1; then
-        systemctl disable sddm.service >/dev/null 2>&1 || true
-        systemctl enable "$prev" >/dev/null 2>&1 && info "login manager: sddm -> $prev"
-    fi
-
     # account picture, if Win7Nux set it and it was not changed since
     local user obj uhome icon pic=/usr/share/plasma/avatars/photos/Sunflower.png
     user=$(cat "$st/user" 2>/dev/null || true)
@@ -219,19 +290,14 @@ root_part() {
         fi
     fi
 
-    # AeroThemePlasma files: remove the ones no package owns, and reinstall
-    # the packages whose files it replaced (libplasma)
-    owned=$(mktemp)
-    pacman -Qlq 2>/dev/null | LC_ALL=C sort -u >"$owned"
-    pkgs=$(cat "$st"/manifest-*.txt 2>/dev/null | LC_ALL=C sort -u | LC_ALL=C comm -12 - "$owned" |
-        xargs -r pacman -Qoq 2>/dev/null | sort -u | tr '\n' ' ')
-    # icon caches generated after install (not in the manifests)
-    grep -h '^/usr/share/icons/[^/]*/' "$st"/manifest-*.txt 2>/dev/null | cut -d/ -f1-5 | sort -u |
-        while IFS= read -r f; do
-            grep -Fqx "$f/" "$owned" || rm -f "$f/icon-theme.cache"
-        done
-    for m in "$st"/manifest-*.txt; do
-        [ -f "$m" ] || continue
+    # AeroThemePlasma files and icon caches that no package owns.
+    if [ "${#manifests[@]}" -gt 0 ]; then
+        sed -n 's|^\(/usr/share/icons/[^/]\+\)/.*|\1|p' "${manifests[@]}" | LC_ALL=C sort -u |
+            while IFS= read -r f; do
+                grep -Fqx "$f/" "$owned" || rm -f "$f/icon-theme.cache"
+            done
+    fi
+    for m in "${manifests[@]}"; do
         LC_ALL=C sort -u "$m" | LC_ALL=C comm -23 - "$owned" | while IFS= read -r f; do
             case "$f" in /usr/*|/etc/*) rm -f "$f" ;; esac
         done
@@ -243,24 +309,13 @@ root_part() {
             done
     done
     rm -f "$owned"
-    if [ -n "$pkgs" ]; then
-        info "$(t "reinstalling the stock packages: $pkgs" "orijinal paketler yeniden kuruluyor: $pkgs")"
-        # shellcheck disable=SC2086  # one word per package
-        reinstall_pkgs $pkgs
-    fi
     update-mime-database /usr/share/mime >/dev/null 2>&1 || true
 
-    # Dolphin, if Win7Nux removed it for Explorer (root-setup.sh dolphin)
-    if [ -s "$st/dolphin-removed" ]; then
-        pkgs=$(LC_ALL=C sort -u "$st/dolphin-removed" | tr '\n' ' ')
-        info "$(t "reinstalling the file manager: $pkgs" "dosya yöneticisi yeniden kuruluyor: $pkgs")"
-        # shellcheck disable=SC2086  # one word per package
-        pacman -S --needed --noconfirm $pkgs ||
-            warn "$(t "could not reinstall $pkgs; run: sudo pacman -S $pkgs" "$pkgs yeniden kurulamadı; şunu çalıştır: sudo pacman -S $pkgs")"
-    fi
-
     # the rest of Win7Nux
-    rm -rf /usr/share/themes/Windows-7-Better /usr/local/share/wallpapers/Win7Nux /usr/local/share/win7nux
+    if ! pacman -Qo /usr/share/themes/Windows-7-Better >/dev/null 2>&1; then
+        rm -rf /usr/share/themes/Windows-7-Better
+    fi
+    rm -rf /usr/local/share/wallpapers/Win7Nux /usr/local/share/win7nux
     rm -f /usr/local/share/konsole/CommandPrompt.profile /usr/local/share/konsole/CommandPrompt.colorscheme \
         /usr/local/share/konsole/CommandPrompt.colors
     rm -f /usr/local/share/applications/win7nux-cmd.desktop /etc/xdg/autostart/win7nux-firstlogin.desktop

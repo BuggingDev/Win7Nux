@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Win7Nux: system-wide setup steps. Runs as root, called by install.sh.
 #
-#   root-setup.sh files REPO_DIR USER   install Win7Nux itself (scripts, hooks, timer, cmd)
+#   root-setup.sh files REPO_DIR USER   install Win7Nux scripts, launchers and widgets
+#   root-setup.sh maintenance REPO_DIR enable pacman hooks and the repair timer
 #   root-setup.sh gtk                   Windows 7 GTK theme (Windows-7-Better)
 #   root-setup.sh extras                wallpaper package, default cursor, font fallback, apps, waterfox
 #   root-setup.sh waterfox              Geckium's loader in Waterfox's folder (for lib/waterfox.sh)
@@ -35,14 +36,6 @@ do_files() {
     install -m 755 "$repo/config/win7nux-app" /usr/local/bin/win7nux-app
     install -m 755 "$repo/config/win7nux-endtask" /usr/local/bin/win7nux-endtask
 
-    install -d -m 755 /etc/pacman.d/hooks
-    install -m 644 "$repo/system/10-win7nux-guard.hook" "$repo/system/80-win7nux-hidden-apps.hook" \
-        "$repo/system/90-win7nux-rebuild.hook" /etc/pacman.d/hooks/
-    install -m 644 "$repo/system/win7nux-heal.service" "$repo/system/win7nux-heal.timer" /etc/systemd/system/
-    systemctl daemon-reload
-    systemctl enable win7nux-heal.timer >/dev/null 2>&1 || warn "could not enable win7nux-heal.timer"
-    systemctl start win7nux-heal.timer >/dev/null 2>&1 || true
-
     # Windows 7 style "Command Prompt" (Konsole profile + menu entry)
     install -d -m 755 /usr/local/share/konsole /usr/local/share/applications /usr/local/share/win7nux
     install -m 644 "$repo/config/konsole/CommandPrompt.profile" "$repo/config/konsole/CommandPrompt.colorscheme" /usr/local/share/konsole/
@@ -56,12 +49,22 @@ do_files() {
     install -m 755 "$repo/config/win7nux-cmd-here" /usr/local/bin/win7nux-cmd-here
     install -d -m 755 /usr/local/share/kglobalaccel
     install -m 644 "$repo/config/win7nux-cmd-here.desktop" /usr/local/share/kglobalaccel/
-    install -m 644 "$repo/config/win7nux-firstlogin.desktop" /etc/xdg/autostart/
     install_keys_script "$repo"
     install_gadgets "$repo"
     install_plasmoids "$repo"
 
     echo "$user" >"$ST/user"
+}
+
+do_maintenance() {
+    local repo=$1
+    install -D -m 644 "$repo/config/win7nux-firstlogin.desktop" /etc/xdg/autostart/win7nux-firstlogin.desktop
+    install -d -m 755 /etc/pacman.d/hooks
+    install -m 644 "$repo/system/10-win7nux-guard.hook" "$repo/system/80-win7nux-hidden-apps.hook" \
+        "$repo/system/90-win7nux-rebuild.hook" /etc/pacman.d/hooks/
+    install -m 644 "$repo/system/win7nux-heal.service" "$repo/system/win7nux-heal.timer" /etc/systemd/system/
+    systemctl daemon-reload
+    systemctl enable --now win7nux-heal.timer || warn "could not enable win7nux-heal.timer"
 }
 
 # Windows 7 style desktop gadgets (config/gadgets): Plasma widgets in
@@ -113,6 +116,10 @@ install_plasmoids() { # repo
 # ------------------------------------------------------------------ gtk
 do_gtk() {
     local src=$W7N_STATE/src/Windows-7-Better dest=/usr/share/themes/Windows-7-Better tmp
+    if pacman -Qo "$dest" >/dev/null 2>&1; then
+        info "GTK: using the package-managed theme at $dest"
+        return 0
+    fi
     if [ -d "$src/.git" ]; then
         timeout 300 git -C "$src" pull -q --ff-only || warn "Windows-7-Better: update failed, using the old copy"
     else
@@ -466,8 +473,10 @@ do_sddm() {
         cur=$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")
     if [ "$cur" != sddm.service ]; then
         [ -e "$ST/previous-dm" ] || echo "${cur:-none}" >"$ST/previous-dm"
-        [ -n "$cur" ] && systemctl disable "$cur" >/dev/null 2>&1
-        systemctl enable sddm.service >/dev/null 2>&1 || die "could not enable sddm.service"
+        if ! systemctl enable --force sddm.service; then
+            if [ -n "$cur" ]; then systemctl enable --force "$cur" || warn "could not restore $cur"; fi
+            die "could not enable sddm.service"
+        fi
         info "$(t "login manager: ${cur:-none} -> sddm (after reboot)" "giriş yöneticisi: ${cur:-yok} -> sddm (yeniden başlatınca)")"
     fi
     return 0
@@ -475,6 +484,7 @@ do_sddm() {
 
 case "${1:-}" in
     files) do_files "${2:?repo dir}" "${3:?user}" ;;
+    maintenance) do_maintenance "${2:?repo dir}" ;;
     gtk) do_gtk ;;
     extras) do_extras ;;
     apps) do_apps ;;
@@ -482,5 +492,5 @@ case "${1:-}" in
     plymouth) do_plymouth ;;
     sddm) do_sddm "${2:?user}" ;;
     dolphin) do_dolphin ;;
-    *) die "usage: $0 files|gtk|extras|waterfox|apps|dolphin|plymouth|sddm" ;;
+    *) die "usage: $0 files|maintenance|gtk|extras|waterfox|apps|dolphin|plymouth|sddm" ;;
 esac

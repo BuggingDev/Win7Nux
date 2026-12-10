@@ -21,12 +21,14 @@ PlasmoidItem {
 
     fullRepresentation: Gadget.GadgetFrame {
         id: frame
+        zoomable: true
         sizeToggle: true
         bodyWidth: (large ? 256 : 130) * u
         bodyHeight: 140 * u
 
         readonly property date today: clock.dateTime
-        property date shown: today      // the month (or day) on screen
+        property var selectedDate: null
+        readonly property date shown: selectedDate || today
         readonly property bool showMonth: large || Plasmoid.configuration.monthView
         readonly property bool showDay: large || !Plasmoid.configuration.monthView
         readonly property var loc: Qt.locale()
@@ -131,7 +133,7 @@ PlasmoidItem {
                 readonly property int prevDays: new Date(year, mon, 0).getDate()
                 readonly property real col: 16.3 * frame.u
 
-                function step(n) { frame.shown = new Date(year, mon + n, 1); }
+                function step(n) { frame.selectedDate = new Date(year, mon + n, 1); }
 
                 Text {
                     y: 4 * frame.u
@@ -209,7 +211,7 @@ PlasmoidItem {
                                 anchors.fill: parent; hoverEnabled: true
                                 enabled: parent.inMonth
                                 onClicked: {
-                                    frame.shown = new Date(month.year, month.mon, parent.day);
+                                    frame.selectedDate = parent.isToday ? null : new Date(month.year, month.mon, parent.day);
                                     if (!frame.large)
                                         Plasmoid.configuration.monthView = false;
                                 }
@@ -219,7 +221,5 @@ PlasmoidItem {
                 }
             }
         }
-        // back to today once a day has passed
-        onTodayChanged: if (today.getDate() !== shown.getDate() && Math.abs(today - shown) < 2 * 86400000) shown = today
     }
 }

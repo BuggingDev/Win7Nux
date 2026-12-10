@@ -50,8 +50,9 @@ W7N_SHORTCUTS=(
     "kwin|Grid View|none|Toggle Grid View"
     # Win+P: choose the presentation display mode (Plasma's display switcher)
     "services/org.kde.kscreen.desktop|ShowOSD|Display\tMeta+P|Switch Display"
-    # Win+U: the Ease of Access Center (KDE's accessibility settings)
-    "services/kcm_access.desktop|_launch|Meta+U|Accessibility"
+    # Win+U: the Ease of Access Center, with KDE accessibility as its fallback
+    "services/kcm_access.desktop|_launch|none|Accessibility"
+    "services/win7nux-system.desktop|Accessibility|Meta+U|Ease of Access Center"
     # Win+F: search; the Start menu with its search box, as the Win key alone opens it
     "services/win7nux-search.desktop|_launch|Meta+F|Search"
     # Windows 10's virtual desktops: Ctrl+Win+Left/Right go to the desktop on the

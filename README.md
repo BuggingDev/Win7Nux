@@ -35,6 +35,8 @@ Bitince bilgisayarı yeniden başlat: giriş ekranında Windows 7 oturumu seçil
 
 Gerekenler: CachyOS ya da başka bir Arch tabanlı sistem, KDE Plasma 6.6 veya üstü, x86_64,
 `/var` altında 4 GB boş alan, internet.
+İsteğe bağlı paketler önce sistemin paket depolarında aranır. AUR gerekirse `paru` veya Arch'ın
+kendi `makepkg` aracı kullanılır.
 
 ### Neler kurulur
 
@@ -195,6 +197,8 @@ mostly compiling. Reboot when it is done: the Windows 7 session is preselected o
 
 Requirements: CachyOS or another Arch-based system, KDE Plasma 6.6 or newer, x86_64, 4 GB free under
 `/var`, internet.
+The installer checks your package repositories for optional packages first. It uses `paru` or
+Arch's `makepkg` if a package comes from the AUR.
 
 ### What you get
 

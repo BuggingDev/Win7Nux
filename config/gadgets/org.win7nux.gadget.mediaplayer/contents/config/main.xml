@@ -4,11 +4,82 @@
       xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0 http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
   <kcfgfile name=""/>
   <group name="General">
+    <!-- the gadget's opacity while the pointer is away from it (Windows 7's Opacity) -->
     <entry name="opacity" type="Int"><default>100</default></entry>
-    <!-- the gadget's size in gadget pixels, set by dragging its lower right corner -->
-    <entry name="panelWidth" type="Int"><default>210</default></entry>
-    <entry name="panelHeight" type="Int"><default>270</default></entry>
-    <!-- looked up on lrclib.net with the track's title, artist, album and length -->
+    <!-- the gadget's size in gadget pixels, set by dragging an edge or a corner -->
+    <entry name="panelWidth" type="Int"><default>240</default></entry>
+    <entry name="panelHeight" type="Int"><default>404</default></entry>
+    <!-- the cover alone: collapsed, at this size in gadget pixels (the cover's own size) -->
+    <entry name="collapsed" type="Bool"><default>false</default></entry>
+    <entry name="collapsedSize" type="Int"><default>162</default></entry>
+    <entry name="locked" type="Bool"><default>false</default></entry>
+    <!-- 3: sized for the 240 x 404 layout (an older gadget is resized once) -->
+    <entry name="layoutVersion" type="Int"><default>0</default></entry>
+
+    <!-- Appearance -->
+    <!-- the glass: its opacity, 0 to 100 (50 is the card as it was made) -->
+    <entry name="glassOpacity" type="Int"><default>50</default></entry>
+    <!-- the glass tinted toward glassTintColour: 0 (none) to 100 -->
+    <entry name="glassTint" type="Int"><default>0</default></entry>
+    <entry name="glassTintColour" type="Color"><default>#3f7fd6</default></entry>
+    <!-- the title and the times; the artist and album line -->
+    <entry name="textColour" type="Color"><default>#ffffff</default></entry>
+    <entry name="subTextColour" type="Color"><default>#d5e0ee</default></entry>
+    <!-- the font of the texts (the Windows one is Segoe UI) -->
+    <entry name="fontFamily" type="String"><default>Segoe UI</default></entry>
+    <!-- the sizes of the title, the artist and album, and the times, in design units -->
+    <entry name="titleSize" type="Double"><default>13</default></entry>
+    <entry name="artistSize" type="Double"><default>10.1</default></entry>
+    <entry name="timeSize" type="Double"><default>8.75</default></entry>
+    <entry name="titleBold" type="Bool"><default>true</default></entry>
+    <entry name="showTitle" type="Bool"><default>true</default></entry>
+    <entry name="showArtist" type="Bool"><default>true</default></entry>
+    <entry name="showTimes" type="Bool"><default>true</default></entry>
+
+    <!-- Bar -->
+    <!-- the played part: Windows Media Player's blue, or the colours below -->
+    <entry name="wmpBar" type="Bool"><default>true</default></entry>
+    <!-- 0 light to dark from barColour, 1 one colour, 2 barColour to barColour2 -->
+    <entry name="barStyle" type="Int"><default>0</default></entry>
+    <entry name="barColour" type="Color"><default>#49caff</default></entry>
+    <entry name="barColour2" type="Color"><default>#1f5fa8</default></entry>
+    <!-- the played part's thickness, in design units (the groove is 9) -->
+    <entry name="barHeight" type="Double"><default>6.67</default></entry>
+    <!-- the ends of the played part: 0 square, 100 fully round -->
+    <entry name="barRound" type="Int"><default>100</default></entry>
+    <entry name="barShine" type="Bool"><default>true</default></entry>
+    <!-- a live groove in barGrooveColour, over the one drawn in the art -->
+    <entry name="barGroove" type="Bool"><default>false</default></entry>
+    <entry name="barGrooveColour" type="Color"><default>#0d2038</default></entry>
+
+    <!-- Lyrics -->
+    <!-- off: no lyrics are asked for, and the panel stays away -->
     <entry name="showLyrics" type="Bool"><default>true</default></entry>
+    <!-- the panel under the layout: open, or folded away by the chevron -->
+    <entry name="lyricsOpen" type="Bool"><default>true</default></entry>
+    <!-- the lyric lines' size, 1.0 as drawn; A- and A+ move it in steps of 0.1 -->
+    <entry name="lyricScale" type="Double"><default>1.0</default></entry>
+    <!-- the lines' place: 0 centred, 1 left, 2 right -->
+    <entry name="lyricAlign" type="Int"><default>0</default></entry>
+    <!-- the space between lines, in design units -->
+    <entry name="lyricSpacing" type="Double"><default>2.4</default></entry>
+    <!-- the timing, in milliseconds: positive shows the lines later -->
+    <entry name="lyricDelay" type="Int"><default>0</default></entry>
+    <!-- the lines away from the one sung fade; off keeps them all at one strength -->
+    <entry name="lyricFarFade" type="Bool"><default>true</default></entry>
+    <entry name="lyricColour" type="Color"><default>#b0c3dc</default></entry>
+    <entry name="lyricSungColour" type="Color"><default>#ffffff</default></entry>
+
+    <!-- Behaviour -->
+    <!-- a click on the cover: 0 shows only the cover (and back), 1 opens the player, 2 does nothing -->
+    <entry name="coverClick" type="Int"><default>0</default></entry>
+    <!-- the speed of the animations, in percent: 0 turns them off -->
+    <entry name="animSpeed" type="Int"><default>100</default></entry>
+    <entry name="tooltips" type="Bool"><default>true</default></entry>
+    <!-- Lightest: no motion, no glows, no shine, no tooltips; the look stays -->
+    <entry name="lightest" type="Bool"><default>false</default></entry>
+
+    <!-- Custom CSS: rules for the parts (contents/ui/mpcss.js); a rule wins over the settings -->
+    <entry name="customCss" type="String"><default></default></entry>
   </group>
 </kcfg>

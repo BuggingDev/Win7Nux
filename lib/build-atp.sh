@@ -206,10 +206,11 @@ plasmoid_patches() { # plasmoid-dir orig-dir patch-dir label
     cp -a "$o/files/." "$w/"
     for p in "$pd"/*.patch; do
         [ -f "$p" ] || continue
-        if patch -d "$w" -p1 -s -f --dry-run <"$p" >/dev/null 2>&1; then
-            patch -d "$w" -p1 -s -f --no-backup-if-mismatch <"$p" >/dev/null
+        if patch -d "$w" -p1 -s -f -F0 --dry-run <"$p" >>"$LOG" 2>&1; then
+            patch -d "$w" -p1 -s -f -F0 --no-backup-if-mismatch <"$p" >>"$LOG" 2>&1
         else
             log "local fix: $label ${p##*/} not applied (layout changed)"
+            warn "$label: ${p##*/} needs updating. See $LOG"
         fi
     done
     (cd "$w" && find . -type f -printf '%P\n') | while IFS= read -r f; do
@@ -247,6 +248,11 @@ local_fixes() { # name
     if [ -f "$f" ] && ! grep -q 'kstart explorer' "$f"; then
         sed -i "/executableString: \"file:\/\/\/\.\",/,/executeProgram:/{s#\"file:///\.\",#\"$ex\",#;s#executeProgram: false#executeProgram: true#}" "$f"
         grep -q 'kstart explorer' "$f" || log "local fix: SevenStart SidePanelModels.qml not patched (layout changed)"
+    fi
+    if [ -f "$f" ]; then
+        sed -i -E \
+            -e 's@(executableString:[[:space:]]*)"(kstart )?systemsettings"@\1"win7nux-app settings control-panel"@' \
+            -e 's@(executableString:[[:space:]]*)"(kstart )?systemsettings kcm_printer_manager"@\1"win7nux-app settings devices"@' "$f"
     fi
     # After the edits above, so they are part of the files the patches start from
     plasmoid_patches "$d" "$STG/$1.w7n-orig" sevenstart SevenStart

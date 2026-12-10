@@ -33,7 +33,20 @@ exec_line() {
 }
 
 cmd=${1:-}; app=${2:-}
-[ -n "$cmd" ] && [ -n "$app" ] || die "usage: win7nux-app runas|location|uninstall APP"
+[ -n "$cmd" ] && [ -n "$app" ] || die "usage: win7nux-app runas|location|uninstall APP, or settings control-panel|devices|access"
+if [ "$cmd" = settings ]; then
+    fallback=()
+    case "$app" in
+        control-panel) page=controlpanel:/// ;;
+        devices) page='controlpanel:///Hardware and Sound/Devices and Printers'; fallback=(kcm_printer_manager) ;;
+        access) page='controlpanel:///Ease of Access/Ease of Access Center'; fallback=(kcm_access) ;;
+        *) die "unknown settings page: $app" ;;
+    esac
+    if command -v explorer >/dev/null && explorer "$page"; then
+        exit 0
+    fi
+    exec systemsettings "${fallback[@]}"
+fi
 file=$(resolve "$app") || die "no such application: $app"
 
 case $cmd in

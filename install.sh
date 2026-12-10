@@ -106,6 +106,26 @@ main() {
     done
     [ "$ok" = 1 ] || die "$(t "pacman failed, see $LOGF" "pacman hata verdi, bkz. $LOGF")"
 
+    # CachyOS can provide optional packages in its repositories. On Arch,
+    # makepkg also works on a fresh system with no AUR helper installed.
+    optional_package() {
+        local pkg=$1 limit=$2
+        pacman -Q "$pkg" >/dev/null 2>&1 && return 0
+        if pacman -Si "$pkg" >/dev/null 2>&1; then
+            sudo pacman -S --needed --noconfirm "$pkg"
+        elif command -v paru >/dev/null 2>&1; then
+            timeout "$limit" paru -S --needed --noconfirm --skipreview "$pkg"
+        else
+            (
+                local build_dir
+                build_dir=$(mktemp -d "${TMPDIR:-/tmp}/win7nux-aur.XXXXXX") || exit 1
+                trap 'rm -rf "$build_dir"' EXIT
+                timeout 120 git clone -q --depth 1 "https://aur.archlinux.org/$pkg.git" "$build_dir/$pkg" &&
+                    cd "$build_dir/$pkg" && timeout "$limit" makepkg --syncdeps --install --needed --noconfirm
+            )
+        fi
+    }
+
     # ---------------------------------------------- Win7Nux and AeroThemePlasma
     msg "$(t 'Installing Win7Nux' 'Win7Nux kuruluyor')"
     sudo bash "$here/lib/root-setup.sh" files "$here" "$USER" 2>&1 | tee -a "$LOGF" ||
@@ -113,24 +133,22 @@ main() {
 
     msg "$(t 'Building AeroThemePlasma (5-15 minutes the first time)' 'AeroThemePlasma derleniyor (ilk seferde 5-15 dakika)')"
     if ! sudo "$W7N_PREFIX/build-atp.sh" --install 2>&1 | tee -a "$LOGF"; then
-        die "$(t "build failed; run the installer again. Log: $W7N_LOG_DIR/build.log" \
-            "derleme başarısız; kurulumu yeniden çalıştır. Kayıt: $W7N_LOG_DIR/build.log")"
+        die "$(t "build failed; retry the installer or run win7nux uninstall. Log: $W7N_LOG_DIR/build.log" \
+            "derleme başarısız; kurulumu yeniden çalıştır veya win7nux uninstall komutunu kullan. Kayıt: $W7N_LOG_DIR/build.log")"
     fi
 
     # ------------------------------------------------------------ fonts
     msg "$(t 'Fonts (Segoe UI)' 'Yazı tipleri (Segoe UI)')"
     if ! sudo "$W7N_PREFIX/fonts.sh" --user "$USER" 2>&1 | tee -a "$LOGF"; then
-        if [ "$opt_msfonts" = 1 ] && command -v paru >/dev/null 2>&1; then
+        if [ "$opt_msfonts" = 1 ]; then
             info "$(t 'No Windows partition found: fetching the fonts from Microsoft'"'"'s Windows 11 image (AUR ttf-ms-win11-auto, a few minutes)...' \
                 'Windows bölümü bulunamadı: yazı tipleri Microsoft'"'"'un Windows 11 kalıbından alınıyor (AUR ttf-ms-win11-auto, birkaç dakika)...')"
-            timeout 45m paru -S --needed --noconfirm --skipreview ttf-ms-win11-auto </dev/null >>"$LOGF" 2>&1 ||
+            optional_package ttf-ms-win11-auto 45m </dev/null >>"$LOGF" 2>&1 ||
                 warn "$(t 'Microsoft font download failed' 'Microsoft yazı tipi indirmesi başarısız')"
         fi
         if [ -z "$(fc-list ':family=Segoe UI' family)" ]; then
-            command -v paru >/dev/null 2>&1 &&
-                timeout 15m paru -S --needed --noconfirm --skipreview ttf-selawik </dev/null >>"$LOGF" 2>&1
-            warn "$(t 'Segoe UI not found; using Selawik instead. For the exact look later: win7nux fonts /path/to/Windows/Fonts' \
-                'Segoe UI bulunamadı; yerine Selawik kullanılıyor. Birebir görünüm için sonra: win7nux fonts /yol/Windows/Fonts')"
+            optional_package ttf-selawik 15m </dev/null >>"$LOGF" 2>&1 ||
+                warn "$(t 'Selawik could not be installed; using the available fallback fonts' 'Selawik kurulamadı; mevcut yedek yazı tipleri kullanılacak')"
         fi
     fi
 
@@ -140,14 +158,9 @@ main() {
     # Windows 7 look and make it the web browser
     if [ "$opt_waterfox" = 1 ] && [ ! -x "$WATERFOX_DIR/waterfox" ]; then
         msg "$(t 'Web browser (Waterfox)' 'Web tarayıcısı (Waterfox)')"
-        if command -v paru >/dev/null 2>&1; then
-            timeout 30m paru -S --needed --noconfirm --skipreview waterfox-bin </dev/null >>"$LOGF" 2>&1 ||
-                warn "$(t 'Waterfox could not be installed (AUR waterfox-bin); later: paru -S waterfox-bin, then win7nux waterfox' \
-                    'Waterfox kurulamadı (AUR waterfox-bin); sonra: paru -S waterfox-bin, ardından win7nux waterfox')"
-        else
-            warn "$(t 'Waterfox: paru not found; install the AUR package waterfox-bin, then run: win7nux waterfox' \
-                'Waterfox: paru yok; AUR paketi waterfox-bin'"'"'i kur, sonra şunu çalıştır: win7nux waterfox')"
-        fi
+        optional_package waterfox-bin 30m </dev/null >>"$LOGF" 2>&1 ||
+            warn "$(t "Waterfox could not be installed. See $LOGF. Install waterfox-bin to try again with win7nux waterfox." \
+                "Waterfox kurulamadı. Kayıt: $LOGF. Yeniden denemek için waterfox-bin paketini kurup win7nux waterfox komutunu çalıştır.")"
     fi
 
     # ----------------------------------------------------- file manager
@@ -176,6 +189,8 @@ main() {
     msg "$(t 'Login screen' 'Giriş ekranı')"
     sudo bash "$W7N_PREFIX/root-setup.sh" sddm "$USER" 2>&1 | tee -a "$LOGF" ||
         die "$(t "login screen setup failed, see $LOGF" "giriş ekranı ayarlanamadı, bkz. $LOGF")"
+    sudo bash "$W7N_PREFIX/root-setup.sh" maintenance "$here" 2>&1 | tee -a "$LOGF" ||
+        die "$(t "automatic maintenance setup failed, see $LOGF" "otomatik bakım kurulamadı, bkz. $LOGF")"
 
     echo
     msg "$(t 'Done. Reboot and log in: the Windows 7 session is preselected.' 'Bitti. Yeniden başlat ve giriş yap: Windows 7 oturumu seçili gelir.')"

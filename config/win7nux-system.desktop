@@ -9,3 +9,10 @@ Icon=computer
 Terminal=false
 NoDisplay=true
 X-KDE-Shortcuts=Meta+Pause
+Actions=Accessibility;
+
+[Desktop Action Accessibility]
+Name=Ease of Access Center
+Name[tr]=Erişim Kolaylığı Merkezi
+Exec=win7nux-app settings access
+X-KDE-Shortcuts=Meta+U

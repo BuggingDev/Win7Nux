@@ -37,6 +37,7 @@ PlasmoidItem {
 
     fullRepresentation: Gadget.GadgetFrame {
         id: frame
+        zoomable: true
         sizeToggle: true
         readonly property real k: (large ? 1 : 130 / 198) * u   // one pixel of the large size
         bodyWidth: 198 * k

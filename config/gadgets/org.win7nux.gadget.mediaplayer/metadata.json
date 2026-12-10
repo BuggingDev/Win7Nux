@@ -3,8 +3,8 @@
     "KPlugin": {
         "Authors": [ { "Name": "Win7Nux" } ],
         "Category": "Multimedia",
-        "Description": "The cover of what is playing, Previous, Play/Pause and Next, and its lyrics, in Windows Media Player 12's colours, any size",
-        "Description[tr]": "Çalan parçanın kapağı, Önceki, Oynat/Duraklat, Sonraki ve sözleri, Windows Media Player 12 renklerinde, istenen boyutta",
+        "Description": "What is playing: its cover, Previous, Play/Pause and Next, and its lyrics in step with the song, in Windows Media Player 12's colours. Any size; click the cover to show only the cover",
+        "Description[tr]": "Çalan parça: kapağı, Önceki, Oynat/Duraklat, Sonraki ve şarkıyla uyumlu sözleri, Windows Media Player 12 renklerinde. İstenen boyutta; kapağa tıklayınca yalnızca kapak kalır",
         "Icon": "multimedia-player",
         "Id": "org.win7nux.gadget.mediaplayer",
         "License": "MIT",

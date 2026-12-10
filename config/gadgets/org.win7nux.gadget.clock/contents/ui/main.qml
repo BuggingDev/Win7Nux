@@ -25,6 +25,7 @@ PlasmoidItem {
 
     fullRepresentation: Gadget.GadgetFrame {
         id: frame
+        zoomable: true
         bodyWidth: 130 * u
         bodyHeight: 130 * u
         hasOptions: true

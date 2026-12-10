@@ -174,8 +174,12 @@ build_commit() { # name commit "extra cmake options" clean(0|1)
 #  - the volume flyout lists every application with its own slider, as
 #    Windows 11's does, in Windows 7's style and without microphone controls
 #    (config/volume); the Volume Mixer window shows no microphone either
+#  - Personalize (the desktop's settings) has a Desktop Gadgets page that
+#    adds Win7Nux's gadgets and sets their size, opacity and options
+#    (config/desktopcontainment)
 # Applies config/<dir>/*.patch (paths below the plasmoid, -p1) to a plasmoid:
-# config/sevenstart to SevenStart, config/seventasks to SevenTasks. Every run
+# config/sevenstart to SevenStart, config/seventasks to SevenTasks,
+# config/desktopcontainment to the desktop. Every run
 # patches the files as they were before the first patch (the orig dir, e.g.
 # $STG/<name>.w7n-orig, keeps them in files/ and lists the ones that did not
 # exist in absent; it is dropped when the component is rebuilt), so a changed
@@ -276,6 +280,13 @@ local_fixes() { # name
             -e 's|^\(        visible: !hiddenItemsView.visible && Plasmoid.configuration.showPinButton\)$|\1 \&\& !popup.noFooter|' \
             -e 's|^\(        visible: trayHeading.applet && trayHeading.applet.plasmoid.internalAction("configure")\)$|\1 \&\& !popup.noFooter|' "$f"
         [ "$(grep -c 'noFooter' "$f")" -ge 3 ] || log "local fix: systemtray ExpandedRepresentation.qml not patched (layout changed)"
+    fi
+    # The patch adds the Desktop Gadgets category to Personalize; its page is
+    # copied on every run, as the volume flyout's files are
+    d=$STG/$1/usr/share/plasma/plasmoids/io.gitgud.wackyideas.desktopcontainment
+    plasmoid_patches "$d" "$STG/$1.w7n-orig-desktop" desktopcontainment "desktop"
+    if [ -d "$d/contents/ui" ] && grep -q 'ConfigGadgets.qml' "$d/contents/config/config.qml" 2>/dev/null; then
+        install -m 644 "$W7N_PREFIX"/config/desktopcontainment/*.qml "$d/contents/ui/"
     fi
     return 0
 }
@@ -442,7 +453,8 @@ for entry in "${ATP_COMPONENTS[@]}"; do
             rm -rf "${STG:?}/$name.old"
             [ -d "$STG/$name" ] && mv "$STG/$name" "$STG/$name.old"
             mv "$STG/$name.new" "$STG/$name"
-            rm -rf "${STG:?}/$name.old" "${STG:?}/$name.w7n-orig" "${STG:?}/$name.w7n-orig-seventasks"
+            rm -rf "${STG:?}/$name.old" "${STG:?}/$name.w7n-orig" "${STG:?}/$name.w7n-orig-seventasks" \
+                "${STG:?}/$name.w7n-orig-desktop"
             echo "$tip" >"$ST/$name.commit"
             echo "$FP" >"$ST/$name.fp"
             echo "$(t ok tamam) ($((SECONDS - start)) s)"

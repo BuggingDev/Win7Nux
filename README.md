@@ -255,10 +255,16 @@ Requirements: CachyOS or another Arch-based system, KDE Plasma 6.6 or newer, x86
   listed while it is open, silent or not, and goes when it quits. Each application is one row (its
   tabs, helper processes and flatpak name are merged). A volume or mute set while an application is
   silent applies to its next sound.
-- **Desktop gadgets:** Windows 7 style Clock, Calendar and CPU Meter (Plasma widgets with Win7Nux's
-  own artwork). On hover a strip at the right edge offers close, size, options and a drag grip; the
-  right-click menu has Move, Size, Opacity and Close gadget. Add them from the desktop's widget
-  gallery.
+- **Desktop gadgets:** Windows 7 style Clock, Calendar, CPU Meter and Media Player (Plasma widgets
+  with Win7Nux's own artwork). On hover a strip at the right edge offers close, size, options and a
+  drag grip; the right-click menu has Move, Size, Opacity and Close gadget. A gadget is moved by
+  dragging it anywhere, its buttons included. Personalize has a Desktop Gadgets page: double-click a
+  gadget there to add it to the top right of the screen, and set the size, opacity and options of
+  those on the desktop. The Media Player shows what any MPRIS player plays (music players,
+  browsers): the cover with its reflection, Previous, Play/Pause and Next as in Windows Media Player
+  12, and the line of the lyrics being sung. The lyrics are time-synced lyrics from LRCLIB
+  (lrclib.net): the gadget sends it the title, artist, album and length of each track to find them.
+  The gadget's options or the Personalize page turn this off.
 - **Keyboard shortcuts:** Windows 7's. Win+Up maximizes, Win+Down restores or minimizes, Win+Shift+Up
   stretches the window to the screen's height, Win+Shift+Left/Right moves it to the other monitor.
   Win+M minimizes all windows (Win+Shift+M brings them back), Win+D shows the desktop, Win+Home (Aero
@@ -361,6 +367,10 @@ Explorer on the Computer page instead of the file manager at `/`. The patches in
 are applied to it as well: the recent programs list shows each program once and leaves pinned
 programs out, as Windows 7 does. Each run patches the upstream files again, so a changed patch
 replaces the old one, and a patch that no longer fits is skipped and logged.
+
+The desktop's settings (Personalize) get a Desktop Gadgets page (`config/desktopcontainment`): its
+patch adds the category to the desktop applet in the staging copy, and the page is copied there on
+every run. If the patch no longer fits, Personalize stays as it was and the build log says so.
 
 The volume flyout is Win7Nux's own (`config/volume`), put into AeroThemePlasma's Sound Mixer applet in
 place of its flyout. It uses the applet's Windows 7 artwork, plasma-pa and Plasma's task manager

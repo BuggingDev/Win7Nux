@@ -1,0 +1,560 @@
+/*
+    Win7Nux: the "Desktop Gadgets" page of Personalize (the desktop's own
+    settings), put into AeroThemePlasma's desktop by lib/build-atp.sh.
+    Adds Win7Nux's gadgets to the desktop, as Windows 7's gadget gallery does
+    (double-click one, or select it and press Add), and sets those on it:
+    size, opacity and each one's own options. Every change is made to the
+    gadget at once, as from its own menu, so the page has nothing to apply.
+    SPDX-License-Identifier: MIT
+*/
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import QtQuick.Shapes
+import org.kde.kirigami as Kirigami
+import org.kde.plasma.plasmoid
+import org.kde.plasma.workspace.dbus as DBus
+
+Item {
+    id: page
+
+    implicitHeight: column.implicitHeight + Kirigami.Units.largeSpacing * 2
+
+    // AeroThemePlasma's group box (as on the Watermark page)
+    component CustomGroupBox: GroupBox {
+        id: gbox
+        label: Label {
+            id: lbl
+            x: gbox.leftPadding + 2
+            y: lbl.implicitHeight / 2 - gbox.bottomPadding - 1
+            width: lbl.implicitWidth
+            text: gbox.title
+            elide: Text.ElideRight
+            Rectangle {
+                anchors.fill: parent
+                anchors.leftMargin: -2
+                anchors.rightMargin: -2
+                color: "white"
+                z: -1
+            }
+        }
+        background: Rectangle {
+            y: gbox.topPadding - gbox.bottomPadding * 2
+            width: parent.width
+            height: parent.height - gbox.topPadding + gbox.bottomPadding * 2
+            color: "transparent"
+            border.color: "#d5dfe5"
+            radius: 3
+        }
+    }
+
+    // ------------------------------------------------------------ previews
+    // Small pictures of the gadgets, as Windows 7's gallery shows them, drawn
+    // after their own artwork
+    component ClockPreview: Item {
+        id: cp
+        readonly property real r: Math.min(width, height) / 2
+        Rectangle { // shadow
+            x: cp.r * 0.06; y: cp.r * 0.1
+            width: 2 * cp.r * 0.94; height: width; radius: width / 2
+            color: "#38000000"
+        }
+        Rectangle { // chrome rim
+            width: 2 * cp.r * 0.94; height: width; radius: width / 2
+            border.color: "#6a6e6e"; border.width: 1
+            gradient: Gradient {
+                GradientStop { position: 0; color: "#f4f6f6" }
+                GradientStop { position: 1; color: "#8a8e8e" }
+            }
+            Rectangle { // dial
+                anchors.fill: parent; anchors.margins: parent.width * 0.08
+                radius: width / 2
+                gradient: Gradient {
+                    GradientStop { position: 0; color: "#e4ecea" }
+                    GradientStop { position: 1; color: "#b4bcba" }
+                }
+            }
+            Repeater { // hour bars
+                model: 12
+                Rectangle {
+                    required property int index
+                    readonly property real c: cp.r * 0.94
+                    x: c - width / 2; y: c * 0.2
+                    width: Math.max(1, c * 0.05); height: c * 0.16
+                    color: "#262828"
+                    transform: Rotation { origin.x: width / 2; origin.y: c - c * 0.2; angle: index * 30 }
+                }
+            }
+            Repeater { // hands at ten past ten
+                model: [[300, 0.42, 0.075], [60, 0.62, 0.05]]
+                Rectangle {
+                    required property var modelData
+                    readonly property real c: cp.r * 0.94
+                    x: c - width / 2; y: c - height
+                    width: Math.max(1, c * modelData[2]); height: c * modelData[1]
+                    color: "#181a1a"
+                    transform: Rotation { origin.x: width / 2; origin.y: height; angle: modelData[0] }
+                }
+            }
+        }
+    }
+    component CalendarPreview: Item {
+        id: calp
+        Rectangle { // shadow
+            x: calp.width * 0.14; y: calp.height * 0.13
+            width: calp.width * 0.78; height: calp.height * 0.84
+            color: "#40000000"
+        }
+        Rectangle { // the orange day page
+            x: calp.width * 0.11; y: calp.height * 0.1
+            width: calp.width * 0.78; height: calp.height * 0.84
+            border.color: "#b04800"; border.width: 1
+            gradient: Gradient {
+                GradientStop { position: 0; color: "#fa7a22" }
+                GradientStop { position: 1; color: "#d65400" }
+            }
+            Text {
+                anchors.centerIn: parent
+                anchors.verticalCenterOffset: parent.height * 0.04
+                text: new Date().getDate()
+                color: "white"
+                font.pixelSize: parent.height * 0.56
+                font.weight: Font.Light
+            }
+        }
+        Row { // spiral rings
+            x: calp.width * 0.17; y: calp.height * 0.03
+            spacing: calp.width * 0.075
+            Repeater {
+                model: 6
+                Rectangle {
+                    width: Math.max(2, calp.width * 0.04); height: calp.height * 0.14
+                    radius: width / 2
+                    border.color: "#404040"; border.width: 1
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0; color: "#6c6c6c" }
+                        GradientStop { position: 0.45; color: "#ffffff" }
+                        GradientStop { position: 1; color: "#8a8a8a" }
+                    }
+                }
+            }
+        }
+    }
+    component Dial: Item {
+        id: dial
+        property real value: 0.4
+        readonly property real r: width / 2
+        height: width
+        Rectangle { // chrome bezel
+            anchors.fill: parent; radius: dial.r
+            border.color: "#505456"; border.width: 1
+            gradient: Gradient {
+                GradientStop { position: 0; color: "#fcfcfc" }
+                GradientStop { position: 0.35; color: "#c8cacc" }
+                GradientStop { position: 0.75; color: "#7c8082" }
+                GradientStop { position: 1; color: "#d8dadc" }
+            }
+        }
+        Rectangle { // face
+            anchors.fill: parent; anchors.margins: dial.r * 0.17
+            radius: width / 2
+            color: "white"
+        }
+        Shape { // the red band, 55 to 100 %
+            anchors.fill: parent
+            ShapePath {
+                fillColor: "transparent"
+                strokeColor: "#f06848"
+                strokeWidth: dial.r * 0.2
+                capStyle: ShapePath.FlatCap
+                PathAngleArc {
+                    centerX: dial.r; centerY: dial.r
+                    radiusX: dial.r * 0.6; radiusY: dial.r * 0.6
+                    startAngle: -76.5; sweepAngle: 121.5
+                }
+            }
+        }
+        Rectangle { // needle
+            x: dial.r - width / 2; y: dial.r * 0.25
+            width: Math.max(1, dial.r * 0.09); height: dial.r * 0.75
+            color: "#c81010"
+            transform: Rotation { origin.x: width / 2; origin.y: dial.r * 0.75; angle: -135 + 270 * dial.value }
+        }
+        Rectangle { // hub
+            x: dial.r * 0.82; y: x
+            width: dial.r * 0.36; height: width; radius: width / 2
+            color: "#5a5e60"
+        }
+    }
+    component CpuPreview: Item {
+        id: cpup
+        Rectangle { // chrome bridge
+            x: cpup.width * 0.4; y: cpup.height * 0.58
+            width: cpup.width * 0.34; height: cpup.height * 0.12
+            radius: 2
+            gradient: Gradient {
+                GradientStop { position: 0; color: "#fcfcfc" }
+                GradientStop { position: 1; color: "#7c8082" }
+            }
+        }
+        Dial { x: 0; y: cpup.height * 0.12; width: cpup.width * 0.64; value: 0.3 }
+        Dial { x: cpup.width * 0.55; y: cpup.height * 0.34; width: cpup.width * 0.45; value: 0.62 }
+    }
+    component MediaPreview: Item {
+        id: mp
+        readonly property real k: height / 176     // the gadget's design units
+        Rectangle { // shadow
+            x: (mp.width - width) / 2 + 2 * mp.k; y: 3 * mp.k
+            width: 130 * mp.k; height: mp.height; radius: 9 * mp.k
+            color: "#38000000"
+        }
+        Rectangle {
+            id: panel
+            x: (mp.width - width) / 2
+            width: 130 * mp.k; height: mp.height; radius: 9 * mp.k
+            border.color: "#0b3768"; border.width: 1
+            gradient: Gradient {
+                GradientStop { position: 0; color: "#5cb0f2" }
+                GradientStop { position: 0.5; color: "#2a7bd2" }
+                GradientStop { position: 1; color: "#114c9c" }
+            }
+            Rectangle { // gloss
+                x: 2 * mp.k; y: 2 * mp.k
+                width: parent.width - 4 * mp.k; height: 66 * mp.k
+                radius: 8 * mp.k
+                gradient: Gradient {
+                    GradientStop { position: 0; color: "#70ffffff" }
+                    GradientStop { position: 1; color: "#0cffffff" }
+                }
+            }
+            Rectangle { // cover
+                x: 23 * mp.k; y: 10 * mp.k
+                width: 84 * mp.k; height: width
+                border.color: "#70ffffff"; border.width: 1
+                gradient: Gradient {
+                    GradientStop { position: 0; color: "#f4f7fb" }
+                    GradientStop { position: 1; color: "#bccbdc" }
+                }
+                Text {
+                    anchors.centerIn: parent
+                    text: "♫"
+                    color: "#8299b4"
+                    font.pixelSize: parent.height * 0.6
+                }
+            }
+            Rectangle { // capsule
+                x: 15 * mp.k; y: 106 * mp.k
+                width: 100 * mp.k; height: 20 * mp.k; radius: height / 2
+                gradient: Gradient {
+                    GradientStop { position: 0; color: "#5a6e86" }
+                    GradientStop { position: 0.5; color: "#1c2b3e" }
+                    GradientStop { position: 1; color: "#0b1422" }
+                }
+            }
+            Rectangle { // orb
+                x: 49 * mp.k; y: 100 * mp.k
+                width: 32 * mp.k; height: width; radius: width / 2
+                border.color: "#040c18"; border.width: 1
+                gradient: Gradient {
+                    GradientStop { position: 0; color: "#7092b8" }
+                    GradientStop { position: 0.5; color: "#1c3a60" }
+                    GradientStop { position: 1; color: "#3a7ac8" }
+                }
+            }
+            Repeater { // two lines of words
+                model: [140, 152]
+                Rectangle {
+                    required property real modelData
+                    x: 30 * mp.k; y: modelData * mp.k
+                    width: 70 * mp.k; height: 5 * mp.k; radius: height / 2
+                    color: "#b0ffffff"
+                }
+            }
+        }
+    }
+    Component { id: clockPreview; ClockPreview {} }
+    Component { id: calendarPreview; CalendarPreview {} }
+    Component { id: cpuPreview; CpuPreview {} }
+    Component { id: mediaPreview; MediaPreview {} }
+    component GadgetPreview: Loader {
+        property string plugin
+        sourceComponent: ({
+            "org.win7nux.gadget.clock": clockPreview,
+            "org.win7nux.gadget.calendar": calendarPreview,
+            "org.win7nux.gadget.cpumeter": cpuPreview,
+            "org.win7nux.gadget.mediaplayer": mediaPreview
+        })[plugin] || null
+    }
+
+    // ------------------------------------------------------------ gadgets
+    readonly property string prefix: "org.win7nux.gadget."
+    readonly property var catalog: [
+        { plugin: "org.win7nux.gadget.calendar", name: i18n("Calendar"), sized: true },
+        { plugin: "org.win7nux.gadget.clock", name: i18n("Clock"), sized: false },
+        { plugin: "org.win7nux.gadget.cpumeter", name: i18n("CPU Meter"), sized: true },
+        { plugin: "org.win7nux.gadget.mediaplayer", name: i18n("Media Player"), sized: true }
+    ]
+    function info(plugin) {
+        for (const g of catalog) {
+            if (g.plugin === plugin)
+                return g;
+        }
+        return { plugin: plugin, name: plugin.slice(prefix.length), sized: false };
+    }
+
+    // The gadgets on this desktop, in the catalogue's order, each with its
+    // number among its kind ("Clock 2") where there is more than one
+    readonly property var placed: {
+        const list = Plasmoid.applets;
+        const out = [];
+        for (let i = 0; list && i < list.length; ++i) {
+            const a = list[i];
+            if (a && a.pluginName.startsWith(prefix))
+                out.push(a);
+        }
+        out.sort((x, y) => x.pluginName === y.pluginName ? x.id - y.id : (x.pluginName < y.pluginName ? -1 : 1));
+        return out.map((a, i) => {
+            const same = out.filter(b => b.pluginName === a.pluginName);
+            const n = same.indexOf(a) + 1;
+            return { applet: a, info: info(a.pluginName), title: info(a.pluginName).name + (same.length > 1 ? " " + n : "") };
+        });
+    }
+
+    // A new gadget goes to the top right of the screen, as in Windows 7; the
+    // desktop moves it on to free space where that is taken. Plasma's
+    // desktop scripting places it (the desktop's own QML is not reachable
+    // from here).
+    function addGadget(plugin) {
+        const r = Plasmoid.availableScreenRect;
+        const x = Math.round(Math.max(r.x, r.x + r.width - 240));
+        const y = Math.round(r.y + 24);
+        const js = "var d = desktopById(" + Plasmoid.id + "); if (d) d.addWidget(" + JSON.stringify(plugin)
+                 + ", " + x + ", " + y + ", 200, 220);";
+        DBus.SessionBus.asyncCall({
+            service: "org.kde.plasmashell", path: "/PlasmaShell", iface: "org.kde.PlasmaShell",
+            member: "evaluateScript", arguments: [new DBus.string(js)], signature: "(s)"
+        });
+    }
+
+    readonly property var opacities: [20, 40, 60, 80, 100]
+
+    ColumnLayout {
+        id: column
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.leftMargin: Kirigami.Units.gridUnit * 4
+        anchors.rightMargin: Kirigami.Units.gridUnit * 4
+        anchors.topMargin: Kirigami.Units.largeSpacing
+        spacing: Kirigami.Units.largeSpacing
+
+        // ------------------------------------------------------- gallery
+        CustomGroupBox {
+            Layout.fillWidth: true
+            title: i18n("Add gadgets")
+
+            ColumnLayout {
+                anchors.fill: parent
+
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: i18n("Double-click a gadget to add it to the desktop.")
+                }
+                Flow {
+                    id: gallery
+                    property string selected: ""
+                    Layout.fillWidth: true
+                    spacing: Kirigami.Units.smallSpacing
+
+                    Repeater {
+                        model: page.catalog
+                        delegate: Item {
+                            id: tile
+                            required property var modelData
+                            readonly property bool selected: gallery.selected === modelData.plugin
+                            width: Kirigami.Units.gridUnit * 5.5
+                            height: Kirigami.Units.gridUnit * 5
+
+                            // Windows 7's item highlight: pale blue, a darker blue when selected
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 3
+                                visible: tileArea.containsMouse || tile.selected
+                                border.color: tile.selected ? "#84acdd" : "#b8d6fb"
+                                gradient: Gradient {
+                                    GradientStop { position: 0; color: tile.selected ? "#dcebfc" : "#fafbfd" }
+                                    GradientStop { position: 1; color: tile.selected ? "#c1dbfc" : "#ebf3fd" }
+                                }
+                            }
+                            GadgetPreview {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                y: Kirigami.Units.smallSpacing * 2
+                                width: Kirigami.Units.iconSizes.large
+                                height: width
+                                plugin: tile.modelData.plugin
+                            }
+                            Label {
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                anchors.bottomMargin: Kirigami.Units.smallSpacing
+                                horizontalAlignment: Text.AlignHCenter
+                                elide: Text.ElideRight
+                                text: tile.modelData.name
+                            }
+                            MouseArea {
+                                id: tileArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: gallery.selected = tile.modelData.plugin
+                                onDoubleClicked: page.addGadget(tile.modelData.plugin)
+                            }
+                        }
+                    }
+                }
+                Button {
+                    text: i18n("Add")
+                    enabled: gallery.selected !== ""
+                    onClicked: page.addGadget(gallery.selected)
+                }
+            }
+        }
+
+        // ---------------------------------------------- on the desktop
+        CustomGroupBox {
+            Layout.fillWidth: true
+            title: i18n("Gadgets on the desktop")
+
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: Kirigami.Units.largeSpacing
+
+                Label {
+                    visible: page.placed.length === 0
+                    text: i18n("There are no gadgets on the desktop.")
+                }
+
+                Repeater {
+                    model: page.placed
+                    delegate: ColumnLayout {
+                        id: entry
+                        required property var modelData
+                        required property int index
+                        readonly property var applet: modelData.applet
+                        readonly property var config: applet.configuration
+                        readonly property string kind: applet.pluginName.slice(page.prefix.length)
+                        Layout.fillWidth: true
+                        spacing: Kirigami.Units.smallSpacing
+
+                        Kirigami.Separator {
+                            Layout.fillWidth: true
+                            visible: entry.index > 0
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            GadgetPreview {
+                                Layout.preferredWidth: Kirigami.Units.iconSizes.medium
+                                Layout.preferredHeight: Kirigami.Units.iconSizes.medium
+                                plugin: entry.applet.pluginName
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: entry.modelData.title
+                                font.bold: true
+                                elide: Text.ElideRight
+                            }
+                            Button {
+                                text: i18n("Close gadget")
+                                onClicked: entry.applet.internalAction("remove").trigger()
+                            }
+                        }
+                        GridLayout {
+                            Layout.leftMargin: Kirigami.Units.iconSizes.medium + Kirigami.Units.smallSpacing
+                            columns: 2
+                            columnSpacing: Kirigami.Units.largeSpacing
+                            rowSpacing: Kirigami.Units.smallSpacing
+
+                            Label {
+                                visible: entry.modelData.info.sized
+                                text: i18n("Size:")
+                            }
+                            ComboBox {
+                                visible: entry.modelData.info.sized
+                                model: [i18n("Small"), i18n("Large")]
+                                currentIndex: entry.config.large ? 1 : 0
+                                onActivated: index => entry.config.large = index === 1
+                            }
+                            Label { text: i18n("Opacity:") }
+                            ComboBox {
+                                model: page.opacities.map(v => v + " %")
+                                currentIndex: Math.max(0, page.opacities.indexOf(Math.round(entry.config.opacity / 20) * 20))
+                                onActivated: index => entry.config.opacity = page.opacities[index]
+                            }
+
+                            // the clock's options
+                            Label {
+                                visible: entry.kind === "clock"
+                                text: i18n("Clock face:")
+                            }
+                            ComboBox {
+                                visible: entry.kind === "clock"
+                                model: [i18n("Glass"), i18n("Night"), i18n("Classic")]
+                                currentIndex: entry.kind === "clock" ? Math.max(0, Math.min(2, entry.config.face)) : 0
+                                onActivated: index => entry.config.face = index
+                            }
+                            Label {
+                                visible: entry.kind === "clock"
+                                text: i18n("Clock name:")
+                            }
+                            TextField {
+                                visible: entry.kind === "clock"
+                                maximumLength: 16
+                                text: entry.kind === "clock" ? entry.config.clockName : ""
+                                onEditingFinished: {
+                                    if (text !== entry.config.clockName)
+                                        entry.config.clockName = text;
+                                }
+                            }
+                            Item {
+                                visible: entry.kind === "clock"
+                                implicitWidth: 1
+                            }
+                            CheckBox {
+                                visible: entry.kind === "clock"
+                                text: i18n("Show the second hand")
+                                checked: entry.kind === "clock" && entry.config.showSecondHand
+                                onToggled: entry.config.showSecondHand = checked
+                            }
+
+                            // the calendar's
+                            Item {
+                                visible: entry.kind === "calendar"
+                                implicitWidth: 1
+                            }
+                            CheckBox {
+                                visible: entry.kind === "calendar"
+                                text: i18n("Show the whole month")
+                                checked: entry.kind === "calendar" && entry.config.monthView
+                                onToggled: entry.config.monthView = checked
+                            }
+
+                            // the media player's
+                            Item {
+                                visible: entry.kind === "mediaplayer"
+                                implicitWidth: 1
+                            }
+                            CheckBox {
+                                visible: entry.kind === "mediaplayer"
+                                text: i18n("Show the lyrics (looked up on lrclib.net)")
+                                checked: entry.kind === "mediaplayer" && entry.config.showLyrics
+                                onToggled: entry.config.showLyrics = checked
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

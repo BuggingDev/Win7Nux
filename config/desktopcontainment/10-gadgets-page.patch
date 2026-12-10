@@ -1,0 +1,13 @@
+--- a/contents/config/config.qml
++++ b/contents/config/config.qml
+@@ -33,4 +33,10 @@
+         icon: "plasma"
+         source: "ConfigWatermark.qml"
+     }
++
++    ConfigCategory {
++        name: i18n("Desktop Gadgets")
++        icon: "preferences-desktop-plasma"
++        source: "ConfigGadgets.qml"
++    }
+ }

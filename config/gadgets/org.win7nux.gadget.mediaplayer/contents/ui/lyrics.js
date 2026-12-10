@@ -69,7 +69,7 @@ function syncedLrc(source, scale) {
     for (const row of source.split(/\r?\n/)) {
         if (lines.length >= maxLines)
             break;
-        const raw = row.trimStart();
+        const raw = row.replace(/^\s+/, "");
         const times = [];
         stamp.lastIndex = 0;
         let match, end = 0;
@@ -127,14 +127,14 @@ function readField(target, field) {
     } else if (singleQuoted) {
         target.text = singleQuoted[1].replace(/''/g, "'");
     } else if (!/^["'|>&*!{[]/.test(value)) {
-        target.text = value.replace(/\s+#.*$/, "").trimEnd();
+        target.text = value.replace(/\s+(?:#.*)?$/, "");
     }
 }
 
 function lyricsfile(source) {
     if (typeof source !== "string" || source.length > maxTextLength)
         return [];
-    if (source.trimStart().startsWith("{")) {
+    if (/^\s*\{/.test(source)) {
         try { return JSON.parse(source)?.lines || []; } catch (e) { return []; }
     }
     const result = [];
@@ -154,7 +154,7 @@ function lyricsfile(source) {
         const value = raw.trim();
         if (!value || value.startsWith("#"))
             continue;
-        const indent = raw.length - raw.trimStart().length;
+        const indent = raw.search(/\S/);
         const entry = value.match(/^-(\s+|$)(.*)$/);
         if (entry && (lineIndent < 0 || indent === lineIndent)) {
             if (result.length >= maxLines)
@@ -210,8 +210,8 @@ function timedFile(source, scale) {
         if (words.map(word => word.text).join("").trim() !== line.text.trim())
             words.length = 0;
         if (words.length) {
-            words[0].text = words[0].text.trimStart();
-            words[words.length - 1].text = words[words.length - 1].text.trimEnd();
+            words[0].text = words[0].text.replace(/^\s+/, "");
+            words[words.length - 1].text = words[words.length - 1].text.replace(/\s+$/, "");
         }
         result.push({ t: line.start_ms * scale, text: line.text.trim(), words });
     }

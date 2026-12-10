@@ -3,8 +3,8 @@
     "KPlugin": {
         "Authors": [ { "Name": "Win7Nux" } ],
         "Category": "Multimedia",
-        "Description": "What is playing, with Previous, Play/Pause and Next, in the style of a Windows 7 desktop gadget",
-        "Description[tr]": "Çalan parça ve Önceki, Oynat/Duraklat, Sonraki düğmeleri, Windows 7 masaüstü aracı tarzında",
+        "Description": "Windows Media Player 12's Now Playing view as a desktop gadget, any size: what is playing, its lyrics and its controls",
+        "Description[tr]": "Windows Media Player 12'nin Şimdi Yürütülüyor görünümü masaüstü aracı olarak, istenen boyutta: çalan parça, sözleri ve denetimleri",
         "Icon": "multimedia-player",
         "Id": "org.win7nux.gadget.mediaplayer",
         "License": "MIT",

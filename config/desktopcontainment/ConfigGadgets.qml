@@ -201,74 +201,59 @@ Item {
         Dial { x: 0; y: cpup.height * 0.12; width: cpup.width * 0.64; value: 0.3 }
         Dial { x: cpup.width * 0.55; y: cpup.height * 0.34; width: cpup.width * 0.45; value: 0.62 }
     }
-    component MediaPreview: Item {
+    component MediaPreview: Item { // Media Player's Now Playing view in small
         id: mp
-        readonly property real k: height / 176     // the gadget's design units
-        Rectangle { // shadow
-            x: (mp.width - width) / 2 + 2 * mp.k; y: 3 * mp.k
-            width: 130 * mp.k; height: mp.height; radius: 9 * mp.k
-            color: "#38000000"
-        }
+        readonly property real pw: Math.min(width, height * 4 / 3)
+        readonly property real k: pw / 360        // the gadget's design pixels
         Rectangle {
-            id: panel
-            x: (mp.width - width) / 2
-            width: 130 * mp.k; height: mp.height; radius: 9 * mp.k
-            border.color: "#0b3768"; border.width: 1
+            id: view
+            x: (mp.width - width) / 2; y: (mp.height - height) / 2
+            width: mp.pw; height: mp.pw * 0.75
+            radius: 6 * mp.k + 1
+            border.color: "#000000"; border.width: 1
             gradient: Gradient {
-                GradientStop { position: 0; color: "#5cb0f2" }
-                GradientStop { position: 0.5; color: "#2a7bd2" }
-                GradientStop { position: 1; color: "#114c9c" }
+                GradientStop { position: 0.0; color: "#010204" }
+                GradientStop { position: 0.2; color: "#071624" }
+                GradientStop { position: 0.42; color: "#143a58" }
+                GradientStop { position: 0.62; color: "#0c2440" }
+                GradientStop { position: 0.8; color: "#020509" }
+                GradientStop { position: 1.0; color: "#010204" }
             }
-            Rectangle { // gloss
-                x: 2 * mp.k; y: 2 * mp.k
-                width: parent.width - 4 * mp.k; height: 66 * mp.k
-                radius: 8 * mp.k
+            Rectangle { // the note's frame
+                x: (view.width - width) / 2; y: 30 * mp.k
+                width: 130 * mp.k; height: width
+                border.color: "#a8bcd0dc"; border.width: 1
                 gradient: Gradient {
-                    GradientStop { position: 0; color: "#70ffffff" }
-                    GradientStop { position: 1; color: "#0cffffff" }
-                }
-            }
-            Rectangle { // cover
-                x: 23 * mp.k; y: 10 * mp.k
-                width: 84 * mp.k; height: width
-                border.color: "#70ffffff"; border.width: 1
-                gradient: Gradient {
-                    GradientStop { position: 0; color: "#f4f7fb" }
-                    GradientStop { position: 1; color: "#bccbdc" }
+                    GradientStop { position: 0; color: "#7c5c82a6" }
+                    GradientStop { position: 1; color: "#7c24466a" }
                 }
                 Text {
                     anchors.centerIn: parent
-                    text: "♫"
-                    color: "#8299b4"
-                    font.pixelSize: parent.height * 0.6
+                    text: "♪"
+                    color: "#e6eef8"
+                    font.pixelSize: parent.height * 0.75
                 }
+            }
+            Rectangle { // seek bar
+                x: 8 * mp.k; y: 214 * mp.k
+                width: view.width - 16 * mp.k; height: Math.max(1, 5 * mp.k)
+                color: "#40464c"
+                Rectangle { width: parent.width * 0.35; height: parent.height; color: "#3a7ccc" }
             }
             Rectangle { // capsule
-                x: 15 * mp.k; y: 106 * mp.k
-                width: 100 * mp.k; height: 20 * mp.k; radius: height / 2
-                gradient: Gradient {
-                    GradientStop { position: 0; color: "#5a6e86" }
-                    GradientStop { position: 0.5; color: "#1c2b3e" }
-                    GradientStop { position: 1; color: "#0b1422" }
-                }
+                x: (view.width - width) / 2; y: 233 * mp.k
+                width: 280 * mp.k; height: 26 * mp.k; radius: height / 2
+                color: "#3c3f43"; border.color: "#61676d"; border.width: 1
             }
             Rectangle { // orb
-                x: 49 * mp.k; y: 100 * mp.k
-                width: 32 * mp.k; height: width; radius: width / 2
-                border.color: "#040c18"; border.width: 1
+                x: (view.width - width) / 2; y: 229 * mp.k
+                width: 34 * mp.k; height: width; radius: width / 2
+                border.color: "#7c838a"; border.width: 1
                 gradient: Gradient {
-                    GradientStop { position: 0; color: "#7092b8" }
-                    GradientStop { position: 0.5; color: "#1c3a60" }
-                    GradientStop { position: 1; color: "#3a7ac8" }
-                }
-            }
-            Repeater { // two lines of words
-                model: [140, 152]
-                Rectangle {
-                    required property real modelData
-                    x: 30 * mp.k; y: modelData * mp.k
-                    width: 70 * mp.k; height: 5 * mp.k; radius: height / 2
-                    color: "#b0ffffff"
+                    GradientStop { position: 0; color: "#b6c9ec" }
+                    GradientStop { position: 0.48; color: "#5f8ab8" }
+                    GradientStop { position: 0.52; color: "#123a78" }
+                    GradientStop { position: 1; color: "#1585cf" }
                 }
             }
         }
@@ -293,7 +278,7 @@ Item {
         { plugin: "org.win7nux.gadget.calendar", name: i18n("Calendar"), sized: true },
         { plugin: "org.win7nux.gadget.clock", name: i18n("Clock"), sized: false },
         { plugin: "org.win7nux.gadget.cpumeter", name: i18n("CPU Meter"), sized: true },
-        { plugin: "org.win7nux.gadget.mediaplayer", name: i18n("Media Player"), sized: true }
+        { plugin: "org.win7nux.gadget.mediaplayer", name: i18n("Media Player"), sized: false, resizable: true }
     ]
     function info(plugin) {
         for (const g of catalog) {
@@ -338,6 +323,8 @@ Item {
     }
 
     readonly property var opacities: [20, 40, 60, 80, 100]
+    // a resizable gadget's sizes, in gadget pixels (panelWidth x panelHeight)
+    readonly property var panelSizes: [[i18n("Small"), 280, 210], [i18n("Medium"), 360, 270], [i18n("Large"), 480, 360]]
 
     ColumnLayout {
         id: column
@@ -485,6 +472,36 @@ Item {
                                 model: [i18n("Small"), i18n("Large")]
                                 currentIndex: entry.config.large ? 1 : 0
                                 onActivated: index => entry.config.large = index === 1
+                            }
+                            // a resizable gadget: three sizes, and the one it was
+                            // dragged to
+                            Label {
+                                visible: !!entry.modelData.info.resizable
+                                text: i18n("Size:")
+                            }
+                            ComboBox {
+                                visible: !!entry.modelData.info.resizable
+                                readonly property int w: visible ? entry.config.panelWidth || 0 : 0
+                                readonly property int h: visible ? entry.config.panelHeight || 0 : 0
+                                readonly property int match: page.panelSizes.findIndex(p => p[1] === w && p[2] === h)
+                                model: page.panelSizes.map(p => p[0])
+                                    .concat(match < 0 ? [i18nc("a gadget's size", "Custom (%1 × %2)", String(w), String(h))] : [])
+                                currentIndex: match < 0 ? page.panelSizes.length : match
+                                onActivated: index => {
+                                    if (index < page.panelSizes.length) {
+                                        entry.config.panelWidth = page.panelSizes[index][1];
+                                        entry.config.panelHeight = page.panelSizes[index][2];
+                                    }
+                                }
+                            }
+                            Item {
+                                visible: !!entry.modelData.info.resizable
+                                implicitWidth: 1
+                            }
+                            Label {
+                                visible: !!entry.modelData.info.resizable
+                                text: i18n("Or drag the gadget's lower right corner.")
+                                opacity: 0.7
                             }
                             Label { text: i18n("Opacity:") }
                             ComboBox {

@@ -13,6 +13,9 @@
     - opacity (20-100 %) applies while the pointer is not over the gadget
     - the desktop's box for the gadget follows its size, smaller as well as
       larger
+    - a resizable gadget (resizable: true) is resized from its lower right
+      corner and keeps its size in its panelWidth and panelHeight settings, in
+      gadget pixels
 
     SPDX-License-Identifier: MIT
 */
@@ -29,13 +32,22 @@ Item {
 
     // One gadget pixel: 1 at the usual 96 dpi font size, grows with the font
     readonly property real u: Kirigami.Units.gridUnit / 16
-    property real bodyWidth: 130 * u
-    property real bodyHeight: 130 * u
     property bool sizeToggle: false
     property bool hasOptions: false
+    property bool resizable: false
+    property size minimumBodySize: Qt.size(100, 84)      // gadget pixels
+    property size maximumBodySize: Qt.size(4000, 4000)
+    property bool resizing: false
+    property real resizeWidth: 0                          // while resizing
+    property real resizeHeight: 0
+    function clampSize(v, lo, hi) { return Math.max(lo, Math.min(hi, v || 0)); }
+    property real bodyWidth: !resizable ? 130 * u
+        : (resizing ? resizeWidth : clampSize(Plasmoid.configuration.panelWidth, minimumBodySize.width, maximumBodySize.width)) * u
+    property real bodyHeight: !resizable ? 130 * u
+        : (resizing ? resizeHeight : clampSize(Plasmoid.configuration.panelHeight, minimumBodySize.height, maximumBodySize.height)) * u
     readonly property bool large: sizeToggle && Plasmoid.configuration.large
     readonly property bool dragging: bodyDrag.active || gripArea.drag
-    readonly property bool hovered: hover.hovered || moving || dragging
+    readonly property bool hovered: hover.hovered || moving || dragging || resizing
     readonly property real stripWidth: 19 * u
     property bool moving: false
     default property alias content: body.data
@@ -72,7 +84,7 @@ Item {
     // beside it. The box is set to the gadget's size, rounded up to the
     // layout's cells, whenever that changes.
     function fitContainer() {
-        if (!cont || !cont.layout || dragging || moving)
+        if (!cont || !cont.layout || dragging || moving || resizing)
             return;
         const cw = cont.layout.cellWidth > 0 ? cont.layout.cellWidth : 1;
         const ch = cont.layout.cellHeight > 0 ? cont.layout.cellHeight : 1;
@@ -126,6 +138,38 @@ Item {
         Qt.callLater(fitContainer);
     }
 
+    // Resizing from the lower right corner: the top left corner stays, the
+    // box leaves the grid while it changes and the size is kept inside the
+    // gadget's limits and the desktop
+    function beginResize() {
+        resizeWidth = bodyWidth / u;
+        resizeHeight = bodyHeight / u;
+        resizing = true;
+        if (cont && cont.layout && cont.layout.itemIsManaged(cont))
+            cont.layout.releaseSpace(cont);
+    }
+    function resizeTo(w, h) {
+        let maxW = maximumBodySize.width, maxH = maximumBodySize.height;
+        if (cont && cont.parent) {
+            maxW = Math.min(maxW, (cont.parent.width - cont.x - cont.leftPadding - cont.rightPadding - stripWidth - 3 * u) / u);
+            maxH = Math.min(maxH, (cont.parent.height - cont.y - cont.topPadding - cont.bottomPadding) / u);
+        }
+        resizeWidth = Math.round(clampSize(w, minimumBodySize.width, Math.max(minimumBodySize.width, maxW)));
+        resizeHeight = Math.round(clampSize(h, minimumBodySize.height, Math.max(minimumBodySize.height, maxH)));
+        if (cont) {
+            cont.width = implicitWidth + cont.leftPadding + cont.rightPadding;
+            cont.height = implicitHeight + cont.topPadding + cont.bottomPadding;
+        }
+    }
+    function endResize() {
+        if (!resizing)
+            return;
+        Plasmoid.configuration.panelWidth = resizeWidth;
+        Plasmoid.configuration.panelHeight = resizeHeight;
+        resizing = false;
+        endMove();
+    }
+
     // Right click for the menu. A left press is taken here as well, or it
     // would fall through to the desktop and start a selection there; the
     // drag below takes it over once the pointer moves.
@@ -163,6 +207,50 @@ Item {
                 if (active && frame.cont)
                     frame.placeAt(frame.moveOrigin.x + activeTranslation.x,
                                   frame.moveOrigin.y + activeTranslation.y);
+            }
+        }
+
+        // The size grip of a resizable gadget, in its lower right corner:
+        // Windows 7's six dots, shown while the pointer is over the gadget
+        MouseArea {
+            id: sizeGrip
+            z: 1000
+            visible: frame.resizable && !Plasmoid.immutable
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            width: 14 * frame.u
+            height: 14 * frame.u
+            hoverEnabled: true
+            preventStealing: true // not a move of the gadget
+            cursorShape: Qt.SizeFDiagCursor
+            property point start
+            property size startSize
+            onPressed: mouse => {
+                start = mapToItem(null, mouse.x, mouse.y);
+                frame.beginResize();
+                startSize = Qt.size(frame.resizeWidth, frame.resizeHeight);
+            }
+            onPositionChanged: mouse => {
+                if (!pressed)
+                    return;
+                const p = mapToItem(null, mouse.x, mouse.y);
+                frame.resizeTo(startSize.width + (p.x - start.x) / frame.u,
+                               startSize.height + (p.y - start.y) / frame.u);
+            }
+            onReleased: frame.endResize()
+            onCanceled: frame.endResize()
+
+            Repeater {
+                model: [[8, 0], [4, 4], [8, 4], [0, 8], [4, 8], [8, 8]]
+                Item {
+                    required property var modelData
+                    x: (modelData[0] + 2) * frame.u
+                    y: (modelData[1] + 2) * frame.u
+                    opacity: frame.hovered ? 1 : 0
+                    Behavior on opacity { NumberAnimation { duration: Kirigami.Units.longDuration } }
+                    Rectangle { x: frame.u; y: frame.u; width: 2 * frame.u; height: width; color: "#a0000000" }
+                    Rectangle { width: 2 * frame.u; height: width; color: "#e0ffffff" }
+                }
             }
         }
     }

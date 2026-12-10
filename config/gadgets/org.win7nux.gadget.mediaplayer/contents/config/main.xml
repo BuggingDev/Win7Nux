@@ -5,7 +5,9 @@
   <kcfgfile name=""/>
   <group name="General">
     <entry name="opacity" type="Int"><default>100</default></entry>
-    <entry name="large" type="Bool"><default>false</default></entry>
+    <!-- the gadget's size in gadget pixels, set by dragging its lower right corner -->
+    <entry name="panelWidth" type="Int"><default>360</default></entry>
+    <entry name="panelHeight" type="Int"><default>270</default></entry>
     <!-- looked up on lrclib.net with the track's title, artist, album and length -->
     <entry name="showLyrics" type="Bool"><default>true</default></entry>
   </group>

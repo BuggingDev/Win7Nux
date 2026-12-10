@@ -101,6 +101,19 @@ Item {
     }
     onImplicitWidthChanged: Qt.callLater(fitContainer)
     onImplicitHeightChanged: Qt.callLater(fitContainer)
+    // The layout also sets the box itself, to the size it saved, a moment
+    // after Plasma starts: stale when the gadget's size changed meanwhile
+    // (a new default), so the box is fitted again once the layout is done
+    Connections {
+        target: frame.cont
+        function onWidthChanged() { refit.restart(); }
+        function onHeightChanged() { refit.restart(); }
+    }
+    Timer {
+        id: refit
+        interval: 300
+        onTriggered: frame.fitContainer()
+    }
 
     function setLarge(value) {
         if (sizeToggle && value !== Plasmoid.configuration.large)

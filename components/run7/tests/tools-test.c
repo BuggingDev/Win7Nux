@@ -597,6 +597,11 @@ int main(void)
     g_autofree char *exports = g_build_filename(home, "fp/flatpak/exports/share", NULL);
     g_autofree char *data_dirs = g_strconcat(exports, ":/usr/local/share:/usr/share", NULL);
     g_setenv("XDG_DATA_DIRS", data_dirs, TRUE);
+    // The optional MPRIS round trip supplies its own bus. Ordinary tests
+    // have no media player or KWin and must stay off the user's session bus.
+    bool mpris_mock = g_getenv("RUN7_MPRIS_MOCK") != NULL;
+    if (!mpris_mock)
+        g_test_dbus_unset();
     t.loop = g_main_loop_new(NULL, FALSE);
     t.activities = g_string_new(NULL);
     t.sources = g_string_new(NULL);
@@ -1025,7 +1030,7 @@ int main(void)
 
     if (g_getenv("RUN7_MCP_MOCK"))
         mcp_round_trip();
-    if (g_getenv("RUN7_MPRIS_MOCK"))
+    if (mpris_mock)
         mpris_round_trip();
 
     g_clear_pointer(&t.result, json_object_unref);

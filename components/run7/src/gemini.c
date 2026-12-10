@@ -516,7 +516,7 @@ static void handle_event(const char *data)
         {
             json_array_add_element(g.calls, json_node_copy(json_object_get_member(part, "functionCall")));
         }
-        else if (json_object_has_member(part, "text") && !bool_member(part, "thought"))
+        else if (json_object_has_member(part, "text") && !bool_member(part, "thought", false))
         {
             const char *text = string_member(part, "text", "");
             if (*text)

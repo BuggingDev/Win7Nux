@@ -640,7 +640,7 @@ static void tool_list_folder(Call *c)
         fail(c, "The folder cannot be opened.");
         return;
     }
-    bool hidden = bool_member(c->args, "show_hidden");
+    bool hidden = bool_member(c->args, "show_hidden", false);
     g_autoptr(GPtrArray) entries = g_ptr_array_new_with_free_func(entry_free);
     const char *name;
     guint skipped = 0;

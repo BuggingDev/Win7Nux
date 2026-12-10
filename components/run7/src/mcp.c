@@ -589,7 +589,7 @@ char *mcp_result_text(JsonNode *result, glong max, GPtrArray *sources, bool *is_
     GString *out = g_string_new(NULL);
     if (r)
     {
-        *is_error = bool_member(r, "isError");
+        *is_error = bool_member(r, "isError", false);
         JsonArray *content = array_member(r, "content");
         for (guint i = 0; content && i < json_array_get_length(content); ++i)
         {

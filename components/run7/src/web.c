@@ -348,7 +348,7 @@ WebResult *web_result_parse(const char *body, gssize length)
     for (guint i = 0; parts && i < json_array_get_length(parts); ++i)
     {
         JsonObject *part = object_at(parts, i);
-        if (part && !bool_member(part, "thought"))
+        if (part && !bool_member(part, "thought", false))
             g_string_append(text, string_member(part, "text", ""));
     }
     g_strstrip(text->str);

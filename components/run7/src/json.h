@@ -49,8 +49,8 @@ static inline const char *string_at(JsonArray *a, guint i, const char *fallback)
     return string_value(a && i < json_array_get_length(a) ? json_array_get_element(a, i) : NULL, fallback);
 }
 
-static inline bool bool_member(JsonObject *o, const char *name)
+static inline bool bool_member(JsonObject *o, const char *name, bool fallback)
 {
     JsonNode *n = o ? json_object_get_member(o, name) : NULL;
-    return n && JSON_NODE_HOLDS_VALUE(n) && json_node_get_value_type(n) == G_TYPE_BOOLEAN && json_node_get_boolean(n);
+    return n && JSON_NODE_HOLDS_VALUE(n) && json_node_get_value_type(n) == G_TYPE_BOOLEAN ? json_node_get_boolean(n) : fallback;
 }

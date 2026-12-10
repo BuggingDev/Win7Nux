@@ -10,6 +10,8 @@
 #          --no-ms-fonts  never download Microsoft fonts from Microsoft's image
 #          --no-waterfox  do not install Waterfox (the browser with the Windows 7 look)
 #          --keep-dolphin keep Dolphin (by default Explorer replaces it)
+#          --addons       update Run7 and gadgets on an existing Plasma desktop
+#                         selected automatically on WSL
 #          --reboot       reboot when done
 #
 # Everything is inside main() so that "curl | bash" runs nothing until the
@@ -26,19 +28,21 @@ main() {
     if [ -z "$here" ] || [ ! -f "$here/lib/common.sh" ]; then
         echo "==> Win7Nux: downloading..."
         command -v git >/dev/null 2>&1 || sudo pacman -S --needed --noconfirm git
-        local tmp
-        tmp=$(mktemp -d "${TMPDIR:-/tmp}/win7nux.XXXXXX")
-        git clone -q --depth 1 https://github.com/BuggingDev/Win7Nux.git "$tmp/Win7Nux" || {
+        W7N_CHECKOUT=$(mktemp -d "${TMPDIR:-/tmp}/win7nux.XXXXXX") || exit 1
+        trap 'rm -rf -- "$W7N_CHECKOUT"' EXIT
+        git clone -q --depth 1 --branch main https://github.com/BuggingDev/Win7Nux.git "$W7N_CHECKOUT/Win7Nux" || {
             echo "==> ERROR: could not download Win7Nux from GitHub" >&2
             exit 1
         }
-        exec bash "$tmp/Win7Nux/install.sh" "$@" </dev/null
+        bash "$W7N_CHECKOUT/Win7Nux/install.sh" "$@" </dev/null
+        exit $?
     fi
 
     # shellcheck source=lib/common.sh
     . "$here/lib/common.sh"
 
-    local opt_plymouth=1 opt_gtk=1 opt_msfonts=1 opt_waterfox=1 opt_dolphin=0 opt_reboot=0 a
+    local opt_plymouth=1 opt_gtk=1 opt_msfonts=1 opt_waterfox=1 opt_dolphin=0 opt_addons=0 opt_reboot=0 a
+    if w7n_is_wsl; then opt_addons=1; fi
     for a in "$@"; do
         case "$a" in
             --no-plymouth) opt_plymouth=0 ;;
@@ -46,6 +50,7 @@ main() {
             --no-ms-fonts) opt_msfonts=0 ;;
             --no-waterfox) opt_waterfox=0 ;;
             --keep-dolphin) opt_dolphin=1 ;;
+            --addons) opt_addons=1 ;;
             --reboot) opt_reboot=1 ;;
             -h|--help) sed -n '2,15p' "$here/install.sh"; exit 0 ;;
             *) die "$(t "unknown option: $a" "bilinmeyen seçenek: $a")" ;;
@@ -62,11 +67,16 @@ main() {
     command -v pacman >/dev/null 2>&1 || die "$(t 'Win7Nux needs CachyOS or another Arch-based system' 'Win7Nux için CachyOS ya da Arch tabanlı bir sistem gerekli')"
     [ "$(uname -m)" = x86_64 ] || die "x86_64 only"
     command -v sudo >/dev/null 2>&1 || die "sudo is required"
-    local free_gb
-    free_gb=$(df -Pk /var | awk 'NR == 2 {print int($4 / 1048576)}')
-    [ "${free_gb:-0}" -ge 4 ] || die "$(t 'at least 4 GB free space is needed under /var' '/var altında en az 4 GB boş alan gerekli')"
+    if [ "$opt_addons" = 1 ]; then
+        pacman -Q plasma-workspace >/dev/null 2>&1 ||
+            die "$(t 'Install a KDE Plasma desktop before updating its addons' 'Masaüstü araçlarını güncellemeden önce KDE Plasma kurulu olmalı')"
+    else
+        local free_gb
+        free_gb=$(df -Pk /var | awk 'NR == 2 {print int($4 / 1048576)}')
+        [ "${free_gb:-0}" -ge 4 ] || die "$(t 'at least 4 GB free space is needed under /var' '/var altında en az 4 GB boş alan gerekli')"
+    fi
     # (gitgud.io answers plain web requests from scripts with 403; git works)
-    if command -v git >/dev/null 2>&1; then
+    if [ "$opt_addons" = 0 ] && command -v git >/dev/null 2>&1; then
         local try reach=0
         for try in 1 2 3; do
             if timeout 45 git ls-remote --heads "$ATP_TOP_URL" >/dev/null 2>&1; then reach=1; break; fi
@@ -77,22 +87,78 @@ main() {
     fi
 
     local logdir=${XDG_CACHE_HOME:-$HOME/.cache}/win7nux
-    mkdir -p "$logdir"
+    mkdir -p "$logdir" || die "could not create the installation log directory"
+    local install_lock
+    exec {install_lock}>"$logdir/install.lock" || die "could not open the installation lock"
+    flock -n "$install_lock" ||
+        die "$(t 'Win7Nux is already being installed' 'Win7Nux kurulumu zaten çalışıyor')"
     LOGF=$logdir/install-$(date +%Y%m%d-%H%M%S).log
 
     msg "Win7Nux: $(t 'Windows 7 look for KDE Plasma' 'KDE Plasma için Windows 7 görünümü')"
     info "$(t 'Your sudo password is asked once; everything else is automatic.' 'sudo parolan bir kez sorulur; gerisi otomatik.')"
     sudo -v || die "sudo"
-    ( while sleep 50; do sudo -n -v 2>/dev/null || exit; kill -0 "$$" 2>/dev/null || exit; done ) &
+    (
+        exec {install_lock}>&-
+        while sleep 50; do sudo -n -v 2>/dev/null || exit; kill -0 "$$" 2>/dev/null || exit; done
+    ) &
     W7N_KEEPALIVE=$!
     trap 'kill "$W7N_KEEPALIVE" 2>/dev/null' EXIT
 
+    install_bundled_run7() (
+        local stage revision
+        run7_build=$(mktemp -d "${TMPDIR:-/tmp}/win7nux-run7.XXXXXX") || exit 1
+        trap 'rm -rf -- "$run7_build"' EXIT
+        stage=$run7_build/stage
+        revision=$(git -C "$here" rev-parse --short HEAD 2>/dev/null || printf local)
+        cmake -S "$here/components/run7" -B "$run7_build/obj" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DRUN7_TESTS=ON -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_INSTALL_SYSCONFDIR=/etc || exit 1
+        cmake --build "$run7_build/obj" --parallel 4 || exit 1
+        ctest --test-dir "$run7_build/obj" --output-on-failure || exit 1
+        DESTDIR="$stage" cmake --install "$run7_build/obj" || exit 1
+        "$stage/usr/local/bin/run7" --version || exit 1
+        sudo bash "$here/lib/root-setup.sh" run7 "$here" "$stage" "$revision"
+    )
+
+    refresh_user_gadgets() {
+        local user_gadgets=${XDG_DATA_HOME:-$HOME/.local/share}/plasma/plasmoids gadget destination
+        for gadget in "$here"/config/gadgets/org.win7nux.gadget.*/; do
+            destination=$user_gadgets/$(basename "$gadget")
+            # Plasma loads per-user packages ahead of system packages.
+            [ -d "$destination" ] || continue
+            install -d -m 755 "$destination/contents/ui/gadget" || return 1
+            rsync -rlptc --omit-dir-times -- "$gadget" "$destination/" || return 1
+            install -m 644 "$here"/config/gadgets/shared/*.qml "$destination/contents/ui/gadget/" || return 1
+        done
+    }
+
+    if [ "$opt_addons" = 1 ]; then
+        msg "$(t 'Updating Run7 and desktop gadgets' 'Run7 ve masaüstü araçları güncelleniyor')"
+        local missing=() package
+        for package in "${W7N_RUN7_PACKAGES[@]}"; do
+            pacman -Q "$package" >/dev/null 2>&1 || missing+=("$package")
+        done
+        if [ "${#missing[@]}" -gt 0 ]; then
+            sudo pacman -S --needed --noconfirm "${missing[@]}" 2>&1 | tee -a "$LOGF" ||
+                die "$(t "Package installation failed. Log: $LOGF" "Paket kurulamadı. Kayıt $LOGF")"
+        fi
+        install_bundled_run7 2>&1 | tee -a "$LOGF" ||
+            die "$(t "Run7 installation failed. Log: $LOGF" "Run7 kurulamadı. Kayıt $LOGF")"
+        sudo bash "$here/lib/root-setup.sh" gadgets "$here" 2>&1 | tee -a "$LOGF" ||
+            die "$(t "Gadget installation failed. Log: $LOGF" "Araçlar kurulamadı. Kayıt $LOGF")"
+        refresh_user_gadgets 2>&1 | tee -a "$LOGF" ||
+            die "$(t "Could not update the user gadgets. Log: $LOGF" "Kullanıcı araçları güncellenemedi. Kayıt $LOGF")"
+        bash "$here/lib/session-addons.sh" reload 2>&1 | tee -a "$LOGF" ||
+            die "$(t "Addons are installed. Restart the desktop to load them. Log: $LOGF" \
+                "Araçlar kuruldu. Yüklemek için masaüstünü yeniden başlat. Kayıt $LOGF")"
+        return 0
+    fi
+
     # -------------------------------------------------------- packages
     msg "$(t 'Updating the system and installing packages' 'Sistem güncelleniyor, paketler kuruluyor')"
-    local pkgs=(git cmake extra-cmake-modules ninja curl unzip qt6-virtualkeyboard qt6-multimedia
-        qt6-5compat qt6-wayland plasma-wayland-protocols wayland-protocols vulkan-headers plasma5support
+    local pkgs=("${W7N_RUN7_PACKAGES[@]}" git extra-cmake-modules unzip qt6-virtualkeyboard qt6-multimedia
+        qt6-5compat qt6-wayland vulkan-headers plasma5support
         kvantum sddm sddm-kcm base-devel plasma-nm plasma-pa plasma-workspace plasma-desktop
-        rsync ccache konsole ttf-cascadia-code qt6-tools
+        ccache konsole ttf-cascadia-code qt6-tools
         frameworkintegration kcompletion kio kio-extras solid libcups)
     pacman -Q plasma-workspace >/dev/null 2>&1 || pkgs+=(plasma-meta)
     if [ "$opt_plymouth" = 1 ] && pacman -Q plymouth >/dev/null 2>&1; then pkgs+=(imagemagick); fi
@@ -136,6 +202,12 @@ main() {
         die "$(t "build failed; retry the installer or run win7nux uninstall. Log: $W7N_LOG_DIR/build.log" \
             "derleme başarısız; kurulumu yeniden çalıştır veya win7nux uninstall komutunu kullan. Kayıt: $W7N_LOG_DIR/build.log")"
     fi
+
+    msg "$(t 'Installing Run7 (Alt+Space)' 'Run7 kuruluyor (Alt+Space)')"
+    install_bundled_run7 2>&1 | tee -a "$LOGF" ||
+        die "$(t "Run7 installation failed. Log: $LOGF" "Run7 kurulamadı. Kayıt $LOGF")"
+    refresh_user_gadgets 2>&1 | tee -a "$LOGF" ||
+        die "$(t "Could not update the user gadgets. Log: $LOGF" "Kullanıcı araçları güncellenemedi. Kayıt $LOGF")"
 
     # ------------------------------------------------------------ fonts
     msg "$(t 'Fonts (Segoe UI)' 'Yazı tipleri (Segoe UI)')"

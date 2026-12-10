@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Run7
+GenericName=Launcher
+Comment=Search programs and files, or ask Gemini (Alt+Space)
+Exec=run7
+Icon=system-search
+Categories=Utility;
+Keywords=launcher;search;run;ai;gemini;
+StartupNotify=false
+X-KDE-StartupNotify=false

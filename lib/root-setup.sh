@@ -3,6 +3,7 @@
 #
 #   root-setup.sh files REPO_DIR USER   install Win7Nux scripts, launchers and widgets
 #   root-setup.sh gadgets REPO_DIR     refresh only the desktop gadgets
+#   root-setup.sh run7 REPO_DIR STAGE REVISION  install the built Run7 files
 #   root-setup.sh maintenance REPO_DIR enable pacman hooks and the repair timer
 #   root-setup.sh gtk                   Windows 7 GTK theme (Windows-7-Better)
 #   root-setup.sh extras                wallpaper package, default cursor, font fallback, apps, waterfox
@@ -86,6 +87,32 @@ install_gadgets() { # repo [overlay]
         install -m 644 "$src"/shared/*.qml "$dest/$id/contents/ui/gadget/"
         chmod -R u=rwX,go=rX "$dest/$id"
     done
+}
+
+do_run7() { # repo stage revision
+    local repo=$1 stage=$2 revision=$3 f
+    local files=(usr/local/bin/run7 usr/local/share/applications/run7.desktop etc/xdg/autostart/run7.desktop)
+    for f in "${files[@]}"; do
+        [ -s "$stage/$f" ] || die "missing Run7 build output: $f"
+    done
+
+    # rsync replaces the executable by rename while the old process is running.
+    printf '%s\n' "${files[@]}" |
+        rsync -cptR --no-implied-dirs --files-from=- -- "$stage/" / ||
+        die "could not install Run7"
+    printf '/%s\n' "${files[@]}" >"$ST/manifest-run7.txt"
+
+    if w7n_is_wsl && systemctl cat aero-session.service >/dev/null 2>&1; then
+        local dropin=/etc/systemd/system/aero-session.service.d/40-win7nux-run7.conf
+        install -d -m 755 "$W7N_PREFIX"
+        install -m 644 "$repo/lib/common.sh" "$W7N_PREFIX/common.sh"
+        install -m 755 "$repo/lib/session-addons.sh" "$W7N_PREFIX/session-addons.sh"
+        install -D -m 644 "$repo/system/40-win7nux-run7.conf" "$dropin"
+        printf '%s\n' "$dropin" >>"$ST/manifest-run7.txt"
+        systemctl daemon-reload
+    fi
+
+    printf '%s\n' "$revision" >"$ST/run7-version"
 }
 
 # The KWin scripts with the shortcuts KWin has no action for: Windows 7's window
@@ -488,6 +515,7 @@ do_sddm() {
 case "${1:-}" in
     files) do_files "${2:?repo dir}" "${3:?user}" ;;
     gadgets) install_gadgets "${2:?repo dir}" overlay ;;
+    run7) do_run7 "${2:?repo dir}" "${3:?build stage}" "${4:?source revision}" ;;
     maintenance) do_maintenance "${2:?repo dir}" ;;
     gtk) do_gtk ;;
     extras) do_extras ;;
@@ -496,5 +524,5 @@ case "${1:-}" in
     plymouth) do_plymouth ;;
     sddm) do_sddm "${2:?user}" ;;
     dolphin) do_dolphin ;;
-    *) die "usage: $0 files|gadgets|maintenance|gtk|extras|waterfox|apps|dolphin|plymouth|sddm" ;;
+    *) die "usage: $0 files|gadgets|run7|maintenance|gtk|extras|waterfox|apps|dolphin|plymouth|sddm" ;;
 esac

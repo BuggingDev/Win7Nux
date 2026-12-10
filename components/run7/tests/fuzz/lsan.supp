@@ -1,0 +1,4 @@
+# Pango 1.59 keeps what fontconfig gives it for each font it loads: once per
+# font, so the same text drawn 60 times leaks no more than drawn once. Run7
+# itself does not call fontconfig.
+leak:libfontconfig.so

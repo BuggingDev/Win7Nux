@@ -12,6 +12,14 @@ ATP_SESSION_FILE=/usr/share/wayland-sessions/aerothemeplasma.desktop
 ATP_SHELL=io.gitgud.wackyideas.desktop
 ATP_TOP_URL="https://gitgud.io/aeroshell/atp/aerothemeplasma.git"
 
+# Run7 is built from the source shipped with Win7Nux.
+W7N_RUN7_PACKAGES=(cmake ninja gcc pkgconf wayland wayland-protocols plasma-wayland-protocols
+    libxkbcommon cairo pango glib2 curl json-glib rsync)
+
+w7n_is_wsl() {
+    [ -n "${WSL_DISTRO_NAME:-}" ] || grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null
+}
+
 # Repositories Win7Nux builds, in build order: AeroThemePlasma (same order
 # and options as upstream install.sh), then the Windows 7 programs:
 # TuxManager7 (Task Manager), libAeroQt and the Linux Explorer fork (Explorer,

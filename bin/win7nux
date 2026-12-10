@@ -35,6 +35,9 @@ case "$cmd" in
         echo "Win7Nux:          $(cat "$W7N_PREFIX/VERSION" 2>/dev/null || echo '?')"
         echo "KDE Plasma:       $(pacman -Q plasma-workspace 2>/dev/null | awk '{print $2}')"
         echo "AeroThemePlasma:  $(cat "$st/branch" 2>/dev/null || echo '?')"
+        if [ -x /usr/local/bin/run7 ]; then
+            echo "Run7:             $(/usr/local/bin/run7 --version) ($(cat "$st/run7-version" 2>/dev/null || echo '?'))"
+        fi
         echo "$(t 'Status:          ' 'Durum:           ') $(cat "$st/status" 2>/dev/null || echo '?')  ($(t 'last build' 'son derleme'): $(cat "$st/last-build" 2>/dev/null || echo '-'))"
         if [ -s "$st/failed" ]; then
             echo "$(t 'Failed parts:    ' 'Derlenemeyen:    ') $(tr '\n' ' ' <"$st/failed")"
@@ -56,11 +59,11 @@ case "$cmd" in
     update)
         not_root
         tmp=$(mktemp -d "${TMPDIR:-/tmp}/win7nux.XXXXXX")
-        git clone -q --depth 1 "$W7N_REPO_URL" "$tmp/Win7Nux" || die "$(t 'download failed' 'indirme başarısız')"
+        [ -n "$tmp" ] || die "$(t 'could not create a temporary directory' 'geçici klasör oluşturulamadı')"
+        trap 'rm -rf -- "$tmp"' EXIT
+        git clone -q --depth 1 --branch main "$W7N_REPO_URL" "$tmp/Win7Nux" || die "$(t 'download failed' 'indirme başarısız')"
         bash "$tmp/Win7Nux/install.sh" "$@"
-        rc=$?
-        rm -rf "$tmp"
-        exit $rc
+        exit $?
         ;;
     fonts)
         as_root "$W7N_PREFIX/fonts.sh" --user "${SUDO_USER:-$USER}" "$@"

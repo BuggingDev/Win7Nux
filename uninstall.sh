@@ -309,6 +309,10 @@ root_part() {
             done
     done
     rm -f "$owned"
+    if grep -qF '/etc/systemd/system/aero-session.service.d/40-win7nux-run7.conf' \
+        "$st/manifest-run7.txt" 2>/dev/null; then
+        systemctl daemon-reload
+    fi
     update-mime-database /usr/share/mime >/dev/null 2>&1 || true
 
     # the rest of Win7Nux

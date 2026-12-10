@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Run7
+Comment=Alt+Space launcher, waiting in the background
+Exec=run7 --background
+Icon=system-search
+NoDisplay=true
+OnlyShowIn=KDE;
+X-KDE-autostart-phase=2
+StartupNotify=false

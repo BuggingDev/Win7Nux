@@ -1,0 +1,365 @@
+// SPDX-License-Identifier: MIT
+
+#include "settings.h"
+
+#include <glib/gstdio.h>
+#include <stdio.h>
+#include <string.h>
+
+static GKeyFile *keys;
+
+static char *settings_path(void)
+{
+    return g_build_filename(g_get_user_config_dir(), "run7", "run7.conf", NULL);
+}
+
+static GKeyFile *settings_file(void)
+{
+    if (!keys)
+    {
+        keys = g_key_file_new();
+        g_autofree char *path = settings_path();
+        g_key_file_load_from_file(keys, path, G_KEY_FILE_KEEP_COMMENTS, NULL);
+    }
+    return keys;
+}
+
+static void settings_save(void)
+{
+    g_autofree char *path = settings_path();
+    g_autofree char *dir = g_path_get_dirname(path);
+    g_mkdir_with_parents(dir, 0700);
+    // The API key lives here: only the user may read it
+    g_autoptr(GError) error = NULL;
+    if (!g_key_file_save_to_file(settings_file(), path, &error))
+        g_warning("cannot save %s: %s", path, error->message);
+    g_chmod(path, 0600);
+}
+
+char *settings_get(const char *group, const char *key)
+{
+    char *value = g_key_file_get_string(settings_file(), group, key, NULL);
+    if (value && !*value)
+        g_clear_pointer(&value, g_free);
+    return value;
+}
+
+char **settings_get_list(const char *group, const char *key)
+{
+    return g_key_file_get_string_list(settings_file(), group, key, NULL, NULL);
+}
+
+char **settings_groups(void)
+{
+    return g_key_file_get_groups(settings_file(), NULL);
+}
+
+bool settings_get_bool(const char *group, const char *key, bool fallback)
+{
+    g_autoptr(GError) error = NULL;
+    gboolean value = g_key_file_get_boolean(settings_file(), group, key, &error);
+    return error ? fallback : value;
+}
+
+void settings_set(const char *group, const char *key, const char *value)
+{
+    if (value)
+        g_key_file_set_string(settings_file(), group, key, value);
+    else
+        g_key_file_remove_key(settings_file(), group, key, NULL);
+    settings_save();
+}
+
+void settings_set_bool(const char *group, const char *key, bool value)
+{
+    g_key_file_set_boolean(settings_file(), group, key, value);
+    settings_save();
+}
+
+// KDE's files hold keys like "Theme[$e]=" that GKeyFile does not take: read them line by line
+static char *kde_read_file(const char *path, const char *group, const char *key)
+{
+    FILE *file = fopen(path, "re");
+    if (!file)
+        return NULL;
+    char line[1024];
+    bool in_group = false;
+    size_t key_length = strlen(key);
+    char *value = NULL;
+    while (!value && fgets(line, sizeof line, file))
+    {
+        g_strchomp(line);
+        if (line[0] == '[')
+        {
+            char *end = strchr(line, ']');
+            in_group = end && (size_t)(end - line - 1) == strlen(group) && strncmp(line + 1, group, end - line - 1) == 0
+                       && end[1] == '\0';
+            continue;
+        }
+        if (!in_group || strncmp(line, key, key_length) != 0)
+            continue;
+        const char *rest = line + key_length;
+        if (rest[0] == '[' && rest[1] == '$')
+            rest = strchr(rest, ']') ? strchr(rest, ']') + 1 : rest;
+        if (rest[0] == '=')
+            value = g_strdup(g_strstrip((char *)rest + 1));
+    }
+    fclose(file);
+    return value;
+}
+
+char *kde_read(const char *file, const char *group, const char *key)
+{
+    g_autofree char *user = g_build_filename(g_get_user_config_dir(), file, NULL);
+    char *value = kde_read_file(user, group, key);
+    for (const char *const *dir = g_get_system_config_dirs(); !value && *dir; ++dir)
+    {
+        g_autofree char *path = g_build_filename(*dir, file, NULL);
+        value = kde_read_file(path, group, key);
+    }
+    return value;
+}
+
+KdeFont kde_font(void)
+{
+    // "Segoe UI,9,-1,5,400,0,..." : family, point size
+    KdeFont font = { g_strdup("Sans"), 9 };
+    g_autofree char *value = kde_read("kdeglobals", "General", "font");
+    if (!value)
+        return font;
+    g_auto(GStrv) fields = g_strsplit(value, ",", 3);
+    if (fields[0] && *fields[0])
+    {
+        g_free(font.family);
+        font.family = g_strdup(fields[0]);
+    }
+    if (fields[0] && fields[1])
+    {
+        double points = g_ascii_strtod(fields[1], NULL);
+        if (points >= 5 && points <= 40)
+            font.points = points;
+    }
+    return font;
+}
+
+char *kde_icon_theme(void)
+{
+    char *theme = kde_read("kdeglobals", "Icons", "Theme");
+    return theme ? theme : g_strdup("breeze");
+}
+
+char *kde_terminal(void)
+{
+    char *terminal = kde_read("kdeglobals", "General", "TerminalApplication");
+    return terminal ? terminal : g_strdup("konsole");
+}
+
+// --- The words of the user interface
+
+static bool turkish;
+
+static const char *const Turkish[][2] = {
+    { "Search programs and files", "Programları ve dosyaları ara" },
+    { "Ask Gemini", "Gemini'ye sor" },
+    { "Paste your Gemini API key and press Enter", "Gemini API anahtarını yapıştırıp Enter'a bas" },
+    { "Tab: ask Gemini", "Tab: Gemini'ye sor" },
+    { "Tab: search", "Tab: ara" },
+    { "No items match your search.", "Aramanızla eşleşen öğe yok." },
+    { "Searching...", "Aranıyor..." },
+    { "Applications", "Uygulamalar" },
+    { "System Settings", "Sistem Ayarları" },
+    { "Calculator", "Hesap Makinesi" },
+    { "Command Line", "Komut Satırı" },
+    { "Places", "Konumlar" },
+    { "Web", "Web" },
+    { "Power", "Güç" },
+    { "Web Search", "Web'de Ara" },
+    { "Lock Screen", "Ekranı Kilitle" },
+    { "Log Out", "Oturumu Kapat" },
+    { "Shut Down", "Bilgisayarı Kapat" },
+    { "Restart", "Yeniden Başlat" },
+    { "Sleep", "Uyku" },
+    { "Hibernate", "Hazırda Beklet" },
+    { "Run %s", "Çalıştır: %s" },
+    { "Open %s", "Aç: %s" },
+    { "Search %s for “%s”", "%s ile ara: “%s”" },
+    { "Copy to clipboard", "Panoya kopyala" },
+    { "Run in Terminal", "Uçbirimde çalıştır" },
+    { "Open", "Aç" },
+    { "Run", "Çalıştır" },
+    { "Open Containing Folder", "Bulunduğu klasörü aç" },
+    { "Copy Path", "Yolu kopyala" },
+    { "Back", "Geri" },
+    { "Allow", "İzin ver" },
+    { "Cancel", "İptal" },
+    { "Enter allows, Esc cancels", "Enter izin verir, Esc iptal eder" },
+    { "Gemini wants to run this command:", "Gemini bu komutu çalıştırmak istiyor:" },
+    { "Gemini wants to read this file:", "Gemini bu dosyayı okumak istiyor:" },
+    { "Gemini wants to do this:", "Gemini bunu yapmak istiyor:" },
+    { "Searched for “%s”", "“%s” arandı" },
+    { "Opened %s", "%s açıldı" },
+    { "Ran: %s", "Çalıştırıldı: %s" },
+    { "Started: %s", "Başlatıldı: %s" },
+    { "Read %s", "Okundu: %s" },
+    { "Looked up this computer's details", "Bilgisayarın bilgilerine bakıldı" },
+    { "Gemini needs a free API key.", "Gemini için ücretsiz bir API anahtarı gerekiyor." },
+    { "Get one at %s (a Google account is enough, no card), paste it above and press Enter.",
+      "%s adresinden al (Google hesabı yeter, kart gerekmez), yukarı yapıştırıp Enter'a bas." },
+    { "On the free tier Google may use what you send to improve its products, and people may read it. Do not send anything private.",
+      "Ücretsiz katmanda Google gönderdiklerini ürünlerini geliştirmek için kullanabilir ve insanlar okuyabilir. Özel bir şey gönderme." },
+    { "Ready. Ask anything, or have Gemini do something on this computer: what only reads runs at once, and it asks you before anything is deleted, overwritten or uninstalled.",
+      "Hazır. Ne istersen sor ya da bilgisayarda bir şey yaptır: yalnızca okuyan işler hemen çalışır; bir şey silinmeden, üzerine yazılmadan ya da kaldırılmadan önce sana sorar." },
+    { "Google did not accept this key: %s", "Google bu anahtarı kabul etmedi: %s" },
+    { "Google did not accept the API key.", "Google API anahtarını kabul etmedi." },
+    { "Gemini's free quota is used up for now. It renews every day.", "Gemini'nin ücretsiz kotası şimdilik doldu. Her gün yenilenir." },
+    { "Gemini cannot be reached: %s", "Gemini'ye ulaşılamıyor: %s" },
+    { "Gemini sent no answer.", "Gemini cevap göndermedi." },
+    { "Gemini stopped after %d steps.", "Gemini %d adımdan sonra durdu." },
+    { "Stopped.", "Durduruldu." },
+    { "Enter cancels, Tab moves to Allow", "Enter iptal eder, Tab İzin ver'e geçer" },
+    { "Gemini wants to run this command as administrator:", "Gemini bu komutu yönetici olarak çalıştırmak istiyor:" },
+    { "Gemini wants to move this to the Recycle Bin:", "Gemini bunu Geri Dönüşüm Kutusu'na taşımak istiyor:" },
+    { "Gemini wants to move these %u items to the Recycle Bin:", "Gemini bu %u öğeyi Geri Dönüşüm Kutusu'na taşımak istiyor:" },
+    { "Gemini wants to uninstall this software:", "Gemini bu yazılımı kaldırmak istiyor:" },
+    { "You can bring it back from the Recycle Bin.", "Geri Dönüşüm Kutusu'ndan geri getirebilirsin." },
+    { "You can bring them back from the Recycle Bin.", "Geri Dönüşüm Kutusu'ndan geri getirebilirsin." },
+    { "Moves %s, which the system or your files need, to the Recycle Bin", "Sistemin ya da dosyalarının ihtiyaç duyduğu %s konumunu Geri Dönüşüm Kutusu'na taşır" },
+    { "Also removes:", "Ayrıca kaldırılacaklar:" },
+    { "Takes %u packages with it", "Beraberinde %u paketi götürür" },
+    { "Ask Gemini about %s", "Gemini'ye sor: %s" },
+    { "Looked in %s", "Bakıldı: %s" },
+    { "Extracted %s to %s", "%s, %s konumuna çıkarıldı" },
+    { "%s and %u more", "%s ve %u öğe daha" },
+    { "Moved to the Recycle Bin: %s", "Geri Dönüşüm Kutusu'na taşındı: %s" },
+    { "Searched for software: “%s”", "Yazılım arandı: “%s”" },
+    { "Downloading %s…", "İndiriliyor: %s…" },
+    { "Downloaded %s", "İndirildi: %s" },
+    { "Could not download %s", "İndirilemedi: %s" },
+    { "Installing %s…", "Kuruluyor: %s…" },
+    { "Installed %s", "Kuruldu: %s" },
+    { "Could not install %s", "Kurulamadı: %s" },
+    { "Uninstalled %s", "Kaldırıldı: %s" },
+    { "Could not uninstall %s", "Kaldırılamadı: %s" },
+    { "Updating all software…", "Tüm yazılımlar güncelleniyor…" },
+    { "Updated all software", "Tüm yazılımlar güncellendi" },
+    { "Deletes everything in %s", "%s içindeki her şeyi siler" },
+    { "Deletes %s, which the system or your files need", "Sistemin ya da dosyalarının ihtiyaç duyduğu %s konumunu siler" },
+    { "Deletes folders and everything in them: %s", "Klasörleri ve içlerindeki her şeyi siler: %s" },
+    { "Deletes for good: %s", "Kalıcı olarak siler: %s" },
+    { "Not there now, so nothing to delete: %s", "Şu an yok, silinecek bir şey yok: %s" },
+    { "Deletes empty folders: %s", "Boş klasörleri siler: %s" },
+    { "Moves %s, which the system or your files need", "Sistemin ya da dosyalarının ihtiyaç duyduğu %s konumunu taşır" },
+    { "Overwrites: %s", "Üzerine yazar: %s" },
+    { "Writes straight to a disk: %s", "Doğrudan diske yazar: %s" },
+    { "Can erase a disk or a partition", "Bir diski ya da bölümü silebilir" },
+    { "Changes the permissions or owner of %s", "%s için izinleri ya da sahibi değiştirir" },
+    { "Destroys files so they cannot be recovered: %s", "Dosyaları kurtarılamayacak biçimde yok eder: %s" },
+    { "Empties or shortens: %s", "Boşaltır ya da kısaltır: %s" },
+    { "Deletes files and folders that Git does not track", "Git'in izlemediği dosya ve klasörleri siler" },
+    { "Deletes files that Git does not track", "Git'in izlemediği dosyaları siler" },
+    { "Throws away changes that are not committed", "Commit edilmemiş değişiklikleri atar" },
+    { "Overwrites or deletes history on the server", "Sunucudaki geçmişin üzerine yazar ya da siler" },
+    { "Deletes files in the destination that the source does not have", "Hedefte olup kaynakta olmayan dosyaları siler" },
+    { "Deletes the source files after copying them", "Kopyaladıktan sonra kaynak dosyaları siler" },
+    { "Uninstalls a part of the system: %s", "Sistemin bir parçasını kaldırır: %s" },
+    { "Uninstalls software and everything that needs it: %s", "Yazılımı ve ona ihtiyaç duyan her şeyi kaldırır: %s" },
+    { "Uninstalls software that other software needs: %s", "Başka yazılımların ihtiyaç duyduğu yazılımı kaldırır: %s" },
+    { "Uninstalls software: %s", "Yazılımı kaldırır: %s" },
+    { "Uninstalls all Flatpak software", "Tüm Flatpak yazılımlarını kaldırır" },
+    { "Empties the package cache", "Paket önbelleğini boşaltır" },
+    { "Shuts down or restarts the computer, or ends the session: unsaved work is lost", "Bilgisayarı kapatır, yeniden başlatır ya da oturumu kapatır: kaydedilmemiş işler kaybolur" },
+    { "Stops all of your programs", "Tüm programlarını durdurur" },
+    { "Deletes your scheduled tasks", "Zamanlanmış görevlerini siler" },
+    { "Empties the Recycle Bin: what is in it is gone for good", "Geri Dönüşüm Kutusu'nu boşaltır: içindekiler kalıcı olarak gider" },
+    { "Moves to the Recycle Bin: %s", "Geri Dönüşüm Kutusu'na taşır: %s" },
+    { "Builds what it runs while it runs, so Run7 cannot check it", "Ne çalıştıracağını çalışırken oluşturuyor, bu yüzden Run7 denetleyemez" },
+    { "Runs commands that another program hands it, such as a download", "Başka bir programın verdiği komutları çalıştırır (ör. bir indirmeyi)" },
+    { "Deletes every file in a list that another command makes", "Başka bir komutun ürettiği listedeki her dosyayı siler" },
+    { "Deletes everything that find matches", "find'ın bulduğu her şeyi siler" },
+    { "Reads files that may hold passwords or keys", "Parola ya da anahtar içerebilecek dosyaları okur" },
+    { "Starts copies of itself until the computer stops responding", "Bilgisayar yanıt vermez olana dek kendi kopyalarını başlatır" },
+    { "Searched the web for “%s”", "Web'de arandı: “%s”" },
+    { "Sources:", "Kaynaklar:" },
+    { "Search Google:", "Google'da ara:" },
+    { "Gemini wants to read this web page:", "Gemini bu web sayfasını okumak istiyor:" },
+    { "Gemini wants to open this web address:", "Gemini bu web adresini açmak istiyor:" },
+    { "Gemini has read files or command output of this computer in this chat: the address could carry some of it to the site.",
+      "Gemini bu sohbette bu bilgisayarın dosyalarını ya da komut çıktılarını okudu: adres bunların bir kısmını siteye taşıyabilir." },
+    { "Google does not allow web search with this API key (its free tier does not include it): Gemini answers without searching.",
+      "Google bu API anahtarıyla web aramasına izin vermiyor (ücretsiz katmanda yok): Gemini aramadan cevaplıyor." },
+    { "Web search's quota is used up for now: Gemini answers without searching.",
+      "Web aramasının kotası şimdilik doldu: Gemini aramadan cevaplıyor." },
+    { "Web search is not available now: Gemini answers without searching.", "Web araması şu an kullanılamıyor: Gemini aramadan cevaplıyor." },
+    { "The quota for reading web pages is used up for now: Gemini answers without them.",
+      "Web sayfası okuma kotası şimdilik doldu: Gemini sayfalar olmadan cevaplıyor." },
+    { "Web pages cannot be read now: Gemini answers without them.", "Web sayfaları şu an okunamıyor: Gemini sayfalar olmadan cevaplıyor." },
+    { "%s cannot be used now: Gemini uses the other web tools.", "%s şu an kullanılamıyor: Gemini diğer web araçlarını kullanıyor." },
+    { "not in this API key's plan", "bu API anahtarının planında yok" },
+    { "its quota is used up for now", "kotası şimdilik doldu" },
+    { "not available now", "şu an kullanılamıyor" },
+    { "found nothing", "bir şey bulamadı" },
+    { "the site refused it, or it is not a page", "site reddetti ya da bu bir sayfa değil" },
+    { "it does not answer now; skipped for a while", "şu an cevap vermiyor; bir süre atlanacak" },
+    { "it did not answer", "cevap vermedi" },
+    { "1 web search", "1 web araması" },
+    { "%u web searches", "%u web araması" },
+    { "1 page read", "1 sayfa okundu" },
+    { "%u pages read", "%u sayfa okundu" },
+    { "1 source", "1 kaynak" },
+    { "%u sources", "%u kaynak" },
+    { "1 did not get through", "1 tanesi sonuç vermedi" },
+    { "%u did not get through", "%u tanesi sonuç vermedi" },
+    { "The web search did not get through", "Web araması sonuç vermedi" },
+    { "Searched “%s”", "“%s” arandı" },
+    { "Started %s", "%s başlatıldı" },
+    { "Opened %s in %s", "%s, %s ile açıldı" },
+    { "Created %u files in %s", "%u dosya oluşturuldu (%s)" },
+    { "Created %u folders in %s", "%u klasör oluşturuldu (%s)" },
+    { "Copied %u items to %s", "%u öğe %s konumuna kopyalandı" },
+    { "Moved %u items to %s", "%u öğe %s konumuna taşındı" },
+    { "Renamed the item to %s", "Öğe %s olarak yeniden adlandırıldı" },
+    { "Created archive %s", "%s arşivi oluşturuldu" },
+    { "Gemini wants to rename this item:", "Gemini bu öğeyi yeniden adlandırmak istiyor:" },
+    { "Gemini wants to move these items:", "Gemini bu öğeleri taşımak istiyor:" },
+    { "Moving this item could break the system or your files.", "Bu öğeyi taşımak sistemi veya dosyalarını bozabilir." },
+    { "Sent extension search to %s", "Eklenti araması %s tarayıcısına gönderildi" },
+    { "Extension store search", "Eklenti mağazası araması" },
+    { "Gemini wants to open this with %s:", "Gemini bunu %s ile açmak istiyor:" },
+    { "It is a program or script: opening it may run it.", "Bu bir program ya da betik: açmak onu çalıştırabilir." },
+    { "This app can run what it opens as a program.", "Bu uygulama açtığını program olarak çalıştırabilir." },
+    { "Playing %s", "%s oynatılıyor" },
+    { "Paused %s", "%s duraklatıldı" },
+    { "Played or paused %s", "%s oynatıldı ya da duraklatıldı" },
+    { "Next track in %s", "%s: sonraki parça" },
+    { "Previous track in %s", "%s: önceki parça" },
+    { "Stopped %s", "%s durduruldu" },
+    { "Volume of %s set to %d%%", "%s ses düzeyi %%%d yapıldı" },
+    { "Moved %s by %d seconds", "%s %d saniye kaydırıldı" },
+    { "Switched to %s", "%s öne getirildi" },
+    { "Minimized %s", "%s simge durumuna küçültüldü" },
+    { "Maximized %s", "%s ekranı kaplayacak biçimde büyütüldü" },
+    { "Closed %s", "%s kapatıldı" },
+    { "Gemini wants to close this window:", "Gemini bu pencereyi kapatmak istiyor:" },
+    { "What is not saved in it may be lost.", "İçinde kaydedilmemiş olanlar kaybolabilir." },
+    { "Gemini wants to send this to %s:", "Gemini bunu %s sunucusuna göndermek istiyor:" },
+    { "Gemini has read files or command output of this computer in this chat: what it sends could carry some of it to that server.",
+      "Gemini bu sohbette bu bilgisayarın dosyalarını ya da komut çıktılarını okudu: gönderdikleri bunların bir kısmını o sunucuya taşıyabilir." },
+};
+
+void strings_init(void)
+{
+    const char *const *languages = g_get_language_names();
+    turkish = languages[0] && g_str_has_prefix(languages[0], "tr");
+}
+
+const char *T(const char *english)
+{
+    if (!turkish)
+        return english;
+    for (size_t i = 0; i < G_N_ELEMENTS(Turkish); ++i)
+    {
+        if (strcmp(Turkish[i][0], english) == 0)
+            return Turkish[i][1];
+    }
+    return english;
+}

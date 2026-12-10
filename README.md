@@ -30,18 +30,28 @@ Terminali aç ve şunu yapıştır (fish, bash, zsh fark etmez):
 curl -fsSL https://raw.githubusercontent.com/BuggingDev/Win7Nux/main/install.sh | bash
 ```
 
-`sudo` parolası bir kez sorulur, gerisi otomatik. İlk kurulum 5-15 dakika sürer; çoğu derlemedir.
-Bitince bilgisayarı yeniden başlat: giriş ekranında Windows 7 oturumu seçili gelir.
+`sudo` parolası bir kez sorulur. Kurulum AeroThemePlasma, Run7, Explorer, Görev Yöneticisi ve
+masaüstü araçlarını getirir. İlk kurulumun büyük kısmını AeroThemePlasma derlemesi alır.
+Normal Arch veya CachyOS kurulumunun ardından yeniden başlat ve Windows 7 oturumunu aç.
+Run7'yi **Alt+Space** ile açabilirsin.
 
 Gerekenler: CachyOS ya da başka bir Arch tabanlı sistem, KDE Plasma 6.6 veya üstü, x86_64,
 `/var` altında 4 GB boş alan, internet.
 İsteğe bağlı paketler önce sistemin paket depolarında aranır. AUR gerekirse `paru` veya Arch'ın
 kendi `makepkg` aracı kullanılır.
 
+**Arch/WSL:** Aero veya Plasma oturumun zaten kuruluysa aynı komut Run7 ve masaüstü
+araçlarını günceller. Çalışan Wayland oturumunda Run7 ve Plasma kabuğu yeniden yüklenir.
+Windows'taki bir Git çalışma kopyasını önce GitHub'a, ardından kendi Arch ortamına aktarmak için
+Win7Nux klasöründe PowerShell'den `.\tools\sync-wsl.ps1` çalıştır. Betik varsayılan olarak
+`Arch` dağıtımında `chun` hesabını kullanır.
+
 ### Neler kurulur
 
 - **AeroThemePlasma**, kaynaktan derlenir: Aero cam efekti, Windows 7 görev çubuğu ve Başlat menüsü,
   pencere çerçeveleri, Aero Peek, Aero Snap, Flip 3D, Windows 7 sesleri, simgeleri ve imleçleri.
+- **[Run7](components/run7/README.md):** Alt+Space ile uygulama ve dosya arama, hesap makinesi ve
+  isteğe bağlı Gemini sekmesi. Kurulum kaynak kodunu bu depodan derler ve Run7'yi oturumla başlatır.
 - **Giriş ekranı:** Windows 7 oturum açma ekranı (SDDM). Plasma Login Manager açıksa SDDM'ye geçilir;
   kaldırınca eskisi geri gelir.
 - **Açılış ekranı:** Plymouth kuruluysa Windows 7 açılış animasyonu
@@ -163,6 +173,7 @@ gecikme, VRR ile uyumlu. Aero efektleri yalnızca masaüstü pencerelerinde çal
 | `win7nux repair` | Windows 7 ayarlarını yeniden yazar |
 | `win7nux rebuild` | AeroThemePlasma'yı en yeni kaynaktan derler |
 | `win7nux update` | Win7Nux'u ve AeroThemePlasma'yı günceller |
+| `win7nux update --addons` | Run7 ve masaüstü araçlarını günceller |
 | `win7nux fonts [KLASÖR]` | Segoe UI'ı bir klasörden ya da Windows bölümünden kurar |
 | `win7nux waterfox` | Waterfox'u eski Chrome görünümüyle Aero çerçevesine alır (Geckium) |
 | `win7nux waterfox --undo` | Waterfox'u Aero çerçevesinden geri alır (`repair` ve `update` geri koymaz) |
@@ -198,8 +209,10 @@ Open a terminal and paste (works in fish, bash and zsh):
 curl -fsSL https://raw.githubusercontent.com/BuggingDev/Win7Nux/main/install.sh | bash
 ```
 
-It asks for your `sudo` password once and needs nothing else. The first install takes 5-15 minutes,
-mostly compiling. Reboot when it is done: the Windows 7 session is preselected on the login screen.
+The installer asks for your `sudo` password once and includes Run7, Explorer, Task Manager and
+the desktop gadgets. On a native Arch or CachyOS install, reboot and open the Windows 7 session.
+On Arch in WSL with an existing Plasma or Aero session, the same command refreshes Run7 and the
+gadgets. On an existing native Plasma desktop, `win7nux update --addons` applies those updates.
 
 Requirements: CachyOS or another Arch-based system, KDE Plasma 6.6 or newer, x86_64, 4 GB free under
 `/var`, internet.
@@ -210,6 +223,8 @@ Arch's `makepkg` if a package comes from the AUR.
 
 - **AeroThemePlasma**, built from source: Aero glass, the Windows 7 taskbar and Start menu, window
   frames, Aero Peek, Aero Snap, Flip 3D, Windows 7 sounds, icons and cursors.
+- **[Run7](components/run7/README.md):** open with Alt+Space to search apps and files, calculate or
+  open the optional Gemini tab. Setup builds it from the sources in this repository.
 - **Login screen:** the Windows 7 logon screen (SDDM). If Plasma Login Manager is active, SDDM replaces
   it; uninstalling switches back.
 - **Boot screen:** the Windows 7 boot animation ([PlymouthVista](https://github.com/furkrn/PlymouthVista))
@@ -334,13 +349,14 @@ effects only work on desktop windows.
 | `win7nux repair` | writes the Windows 7 settings again |
 | `win7nux rebuild` | rebuilds AeroThemePlasma from the latest sources |
 | `win7nux update` | updates Win7Nux and AeroThemePlasma |
+| `win7nux update --addons` | updates Run7 and the desktop gadgets |
 | `win7nux fonts [DIR]` | installs Segoe UI from a folder or a Windows partition |
 | `win7nux waterfox` | puts Waterfox in the Aero frame with the old Chrome look (Geckium) |
 | `win7nux waterfox --undo` | takes Waterfox out of the Aero frame (`repair` and `update` leave it out) |
 | `win7nux allow-plasma-upgrade` | lets one paused Plasma upgrade through |
 | `win7nux uninstall` | removes everything and restores your previous settings |
 
-Installer options: `--no-plymouth`, `--no-gtk`, `--no-ms-fonts`, `--no-waterfox`, `--keep-dolphin`, `--reboot`,
+Installer options: `--no-plymouth`, `--no-gtk`, `--no-ms-fonts`, `--no-waterfox`, `--keep-dolphin`, `--addons`, `--reboot`,
 passed like this:
 `curl -fsSL https://raw.githubusercontent.com/BuggingDev/Win7Nux/main/install.sh | bash -s -- --no-plymouth`
 
@@ -367,6 +383,7 @@ Windows fonts stay in `/usr/local/share/fonts/win7nux`.
 | Hidden developer tools | copies of their menu entries with `NoDisplay=true` in `/usr/local/share/applications` (list: `config/hidden-apps.txt`) |
 | Retry timer | `win7nux-heal.timer` (does nothing unless a rebuild is pending) |
 | Task Manager | `/usr/local/bin/taskmgr` (TuxManager7), settings in `~/.config/TuxManager7` |
+| Run7 | `/usr/local/bin/run7`, starts via `/etc/xdg/autostart/run7.desktop` |
 | Explorer | `/usr/local/bin/explorer` (Linux Explorer fork), its library `/usr/lib/libAeroQt.so*` (libAeroQt) |
 
 Every AeroThemePlasma component is compiled into a staging directory and copied into `/` with rsync,

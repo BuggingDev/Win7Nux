@@ -1,0 +1,32 @@
+// Run7 (Alt+Space): Gemini installs software without the administrator
+// password prompt, for the administrators (group wheel), who could install it
+// with their password anyway. Only installs from the configured repositories
+// pass: pacman -S with these options and package names, and Flatpak installs
+// with the metadata work they need. pacman updates, removals and everything
+// else still ask. Not installed with Run7; to use it:
+//   sudo install -m644 49-run7-installs.rules /etc/polkit-1/rules.d/
+// Undo: delete /etc/polkit-1/rules.d/49-run7-installs.rules
+polkit.addRule(function (action, subject) {
+    if (!subject.isInGroup("wheel"))
+        return polkit.Result.NOT_HANDLED;
+    if (action.id == "org.freedesktop.policykit.exec") {
+        var program = action.lookup("program");
+        var line = action.lookup("command_line") || "";
+        if ((program == "/usr/bin/pacman" || program == "/usr/sbin/pacman") &&
+            /^\/usr\/s?bin\/pacman (-S|--sync)( --needed| --noconfirm| --noprogressbar)* (-- )?[a-z0-9@_+][a-z0-9@._+-]{0,126}( [a-z0-9@_+][a-z0-9@._+-]{0,126})*$/.test(line))
+            return polkit.Result.YES;
+        return polkit.Result.NOT_HANDLED;
+    }
+    switch (action.id) {
+    case "org.freedesktop.Flatpak.app-install":
+    case "org.freedesktop.Flatpak.runtime-install":
+    case "org.freedesktop.Flatpak.app-update":
+    case "org.freedesktop.Flatpak.runtime-update":
+    case "org.freedesktop.Flatpak.update-remote":
+    case "org.freedesktop.Flatpak.modify-repo":
+    case "org.freedesktop.Flatpak.appstream-update":
+    case "org.freedesktop.Flatpak.metadata-update":
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});

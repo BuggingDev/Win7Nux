@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(run7 VERSION 1.0.0 LANGUAGES C)
+project(run7 VERSION 1.1.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -70,6 +70,8 @@ add_executable(run7
     src/gemini.c
     src/tools.c
     src/file-history.c
+    src/local.c
+    src/browser-share.c
     src/web.c
     src/mcp.c
     src/danger.c
@@ -78,7 +80,8 @@ add_executable(run7
     ${PROTOCOL_SOURCES}
 )
 target_include_directories(run7 PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-target_compile_definitions(run7 PRIVATE G_LOG_DOMAIN="run7" RUN7_VERSION="${PROJECT_VERSION}" _GNU_SOURCE)
+target_compile_definitions(run7 PRIVATE G_LOG_DOMAIN="run7" RUN7_VERSION="${PROJECT_VERSION}"
+    RUN7_BROWSER_MANIFEST="${CMAKE_INSTALL_FULL_DATADIR}/run7/browser/io.github.buggingdev.run7.json" _GNU_SOURCE)
 target_compile_options(run7 PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
 target_link_options(run7 PRIVATE -Wl,--as-needed -Wl,-O1)
 target_link_libraries(run7 PRIVATE PkgConfig::DEPS m ${CMAKE_DL_LIBS})
@@ -93,7 +96,8 @@ if(RUN7_FUZZ)
     add_library(run7_fuzz_support STATIC
         tests/fuzz/engine.c
         src/svg.c src/frames.c src/draw.c src/entry.c src/apps.c src/plugin.c src/search.c src/calc.c
-        src/icons.c src/launch.c src/chat.c src/gemini.c src/tools.c src/file-history.c src/web.c src/mcp.c src/danger.c src/focus.c src/settings.c
+        src/icons.c src/launch.c src/chat.c src/gemini.c src/tools.c src/file-history.c src/local.c src/browser-share.c
+        src/web.c src/mcp.c src/danger.c src/focus.c src/settings.c
     )
     target_compile_definitions(run7_fuzz_support PUBLIC G_LOG_DOMAIN="run7" RUN7_VERSION="${PROJECT_VERSION}" _GNU_SOURCE)
     target_compile_options(run7_fuzz_support PUBLIC ${FUZZ_SANITIZE} -Wall -Wno-unused-parameter -Wno-missing-field-initializers)
@@ -118,7 +122,8 @@ if(RUN7_TESTS)
     add_test(NAME danger COMMAND danger-test)
     # The tools, without a window: what it links is what they call
     add_executable(tools-test tests/tools-test.c
-        src/tools.c src/file-history.c src/web.c src/mcp.c src/danger.c src/focus.c src/search.c src/apps.c src/plugin.c src/calc.c src/icons.c src/svg.c
+        src/tools.c src/file-history.c src/local.c src/browser-share.c src/web.c src/mcp.c src/danger.c
+        src/focus.c src/search.c src/apps.c src/plugin.c src/calc.c src/icons.c src/svg.c
         src/frames.c src/draw.c src/launch.c src/settings.c)
     target_compile_definitions(tools-test PRIVATE G_LOG_DOMAIN="run7" RUN7_VERSION="${PROJECT_VERSION}" _GNU_SOURCE)
     target_compile_options(tools-test PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
@@ -150,3 +155,16 @@ endif()
 install(TARGETS run7 DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES data/run7.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES data/run7-autostart.desktop DESTINATION ${CMAKE_INSTALL_FULL_SYSCONFDIR}/xdg/autostart RENAME run7.desktop)
+
+set(RUN7_BROWSER_DIR "${CMAKE_INSTALL_DATADIR}/run7/browser")
+configure_file(data/run7-browser-host.in run7-browser-host @ONLY)
+configure_file(data/io.github.buggingdev.run7.json.in io.github.buggingdev.run7.json @ONLY)
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/run7-browser.xpi"
+    COMMAND ${CMAKE_COMMAND} -E tar cf "${CMAKE_CURRENT_BINARY_DIR}/run7-browser.xpi"
+        --format=zip manifest.json popup.html popup.js
+    DEPENDS browser/manifest.json browser/popup.html browser/popup.js
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/browser")
+add_custom_target(run7-browser ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/run7-browser.xpi")
+install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/run7-browser-host" DESTINATION ${CMAKE_INSTALL_LIBEXECDIR})
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/io.github.buggingdev.run7.json"
+    "${CMAKE_CURRENT_BINARY_DIR}/run7-browser.xpi" DESTINATION "${RUN7_BROWSER_DIR}")

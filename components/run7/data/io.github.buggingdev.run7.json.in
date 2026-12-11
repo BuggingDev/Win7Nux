@@ -1,0 +1,7 @@
+{
+  "name": "io.github.buggingdev.run7",
+  "description": "Share a page or tab titles with Run7",
+  "path": "@CMAKE_INSTALL_FULL_LIBEXECDIR@/run7-browser-host",
+  "type": "stdio",
+  "allowed_extensions": ["browser@run7.buggingdev.io"]
+}

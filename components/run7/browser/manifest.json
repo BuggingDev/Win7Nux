@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Run7 Browser",
+  "description": "Share a page or tab titles with Run7.",
+  "version": "1.0.0",
+  "permissions": ["activeTab", "scripting", "nativeMessaging"],
+  "optional_permissions": ["tabs"],
+  "incognito": "not_allowed",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "browser@run7.buggingdev.io",
+      "strict_min_version": "128.0"
+    }
+  },
+  "action": {
+    "default_title": "Run7",
+    "default_popup": "popup.html"
+  }
+}

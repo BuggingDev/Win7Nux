@@ -718,6 +718,14 @@ GPtrArray *query_results(Query *query)
     return query->results;
 }
 
+Query *query_action(const char *title, const char *subtitle, const char *command)
+{
+    Query *query = query_new("", NULL, NULL);
+    g_ptr_array_add(query->results, result_new(KIND_ACTION, "local-action", title, subtitle,
+        "system-run", T("Run7 actions"), command, 100));
+    return query;
+}
+
 bool query_pending(Query *query)
 {
     return query->pending > 0;
@@ -811,6 +819,7 @@ bool result_run(const Result *r, const char *token)
             break;
         }
         case KIND_CALC:
+        case KIND_ACTION:
             return false;
     }
     if (ok && r->kind != KIND_WEB)

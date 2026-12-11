@@ -17,10 +17,10 @@ refresh_gadgets() {
     done
 }
 case "$mode" in
-    start) ;;
+    start|reload-run7) ;;
     reload) refresh_gadgets ;;
     refresh-gadgets) refresh_gadgets; exit 0 ;;
-    *) die "usage: $0 start|reload|refresh-gadgets" ;;
+    *) die "usage: $0 start|reload|reload-run7|refresh-gadgets" ;;
 esac
 
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$UID}
@@ -78,10 +78,10 @@ wait_exit() {
     die "$(t "$name is still running" "$name hâlâ çalışıyor")"
 }
 
-if [ "$mode" = reload ] && systemctl --user is-active --quiet app-run7@autostart.service; then
+if [ "$mode" != start ] && systemctl --user is-active --quiet app-run7@autostart.service; then
     systemctl --user restart app-run7@autostart.service
 else
-    if [ "$mode" = reload ]; then
+    if [ "$mode" != start ]; then
         pkill -TERM -u "$UID" -x run7 || true
         wait_exit run7
     fi

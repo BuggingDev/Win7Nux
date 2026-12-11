@@ -9,7 +9,9 @@
 #include "frames.h"
 #include "gemini.h"
 #include "icons.h"
+#include "json.h"
 #include "launch.h"
+#include "local.h"
 #include "search.h"
 #include "tools.h"
 #include "wl.h"
@@ -76,6 +78,7 @@ typedef enum
 {
     MODE_SEARCH,
     MODE_AI,
+    MODE_ACTIONS,
 } Mode;
 
 typedef struct
@@ -110,6 +113,13 @@ static struct
     bool ai_ready, asking_key, checking_key;
     char *search_text, *prompt_text;
 
+    bool action_running, capture_pending;
+    guint action_timer;
+    char *action_progress, *action_path;
+    const char *retry_tool;
+    JsonObject *retry_args;
+    JsonObject *action_args;
+
     // The field
     bool busy;
     int64_t busy_start;
@@ -142,6 +152,8 @@ static struct
 
 static void tick(void);
 static void set_mode(Mode mode);
+static void enter_action(const char *text);
+static void submit_action(const char *text);
 static void update_height(void);
 
 // --- Geometry, in surface coordinates
@@ -223,9 +235,16 @@ typedef enum
 
 static SendState send_state(void)
 {
-    if (ui.mode != MODE_AI || ui.checking_key)
+    if (ui.mode == MODE_ACTIONS)
+    {
+        if (chat_asking())
+            return SEND_NONE;
+        if (ui.action_running)
+            return SEND_STOP;
+    }
+    else if (ui.mode != MODE_AI || ui.checking_key)
         return SEND_NONE;
-    if (gemini_busy())
+    if (ui.mode == MODE_AI && gemini_busy())
         return SEND_STOP;
     for (const char *p = entry_text(&ui.entry); *p; ++p)
     {
@@ -243,7 +262,7 @@ static Rect send_rect(void)
 
 static int body_height(void)
 {
-    if (ui.mode == MODE_AI)
+    if (ui.mode != MODE_SEARCH)
         return chat_height(content_width(), MAX_CHAT_HEIGHT);
     if (!ui.query_text || !*ui.query_text)
         return 0;
@@ -392,6 +411,8 @@ static const char *placeholder_text(void)
 {
     if (ui.entry.secret)
         return T("Paste your Gemini API key and press Enter");
+    if (ui.mode == MODE_ACTIONS)
+        return ui.action_progress ? ui.action_progress : T("Enter a Run7 command");
     if (ui.mode != MODE_AI)
         return T("Search programs and files");
     return ui.ai_placeholder ? ui.ai_placeholder : T("Ask Gemini");
@@ -451,7 +472,7 @@ static void paint_field(cairo_t *cr, int64_t now)
               COLOR_PLACEHOLDER, fade);
     if (ui.entry.secret)
         return;
-    const char *hint = ui.mode == MODE_AI ? T("Tab: search") : T("Tab: ask Gemini");
+    const char *hint = ui.mode != MODE_SEARCH ? T("Tab: search") : T("Tab: ask Gemini");
     if (!ui.hint_layout || strcmp(pango_layout_get_text(ui.hint_layout), hint) != 0)
     {
         g_clear_object(&ui.hint_layout);
@@ -597,7 +618,7 @@ static void paint(cairo_t *cr, const Rect *clip, int64_t now)
     cairo_save(cr);
     cairo_rectangle(cr, body.x, body.y, body.width, body.height);
     cairo_clip(cr);
-    if (ui.mode == MODE_AI)
+    if (ui.mode != MODE_SEARCH)
         chat_draw(cr, body.x, body.y, body.width, body.height, clip);
     else
         paint_rows(cr, &body, clip);
@@ -948,9 +969,29 @@ static void search(const char *text)
         return;
     }
     int64_t started = g_get_monotonic_time();
-    ui.query = query_new(ui.query_text, query_changed, NULL);
+    g_autoptr(LocalAction) action = local_action_parse(ui.query_text);
+    g_autofree char *workspace = action ? NULL : local_workspace_match(ui.query_text);
+    if (action)
+    {
+        g_autofree char *detail = NULL;
+        JsonNode *count = json_object_get_member(action->args, "count");
+        if (count)
+        {
+            const char *folder = focus_folder();
+            detail = g_strdup_printf(T("%" G_GINT64_FORMAT " items · %s"),
+                json_node_get_int(count), folder ? folder : g_get_home_dir());
+        }
+        ui.query = query_action(action->title, detail ? detail : T("Review and run"), ui.query_text);
+    }
+    else if (workspace)
+    {
+        g_autofree char *command = g_strconcat("open workspace ", workspace, NULL);
+        ui.query = query_action(workspace, T("Open a workspace"), command);
+    }
+    else
+        ui.query = query_new(ui.query_text, query_changed, NULL);
     ui.rows_fresh = false;
-    g_debug("search \"%s\": %u local results in %.2f ms", ui.query_text, query_results(ui.query)->len,
+    g_debug("search: %u local results in %.2f ms", query_results(ui.query)->len,
             (g_get_monotonic_time() - started) / 1000.0);
     if (query_results(ui.query)->len)
         show_results(true);
@@ -999,6 +1040,12 @@ static void run_selected(void)
     const Result *r = current_result();
     if (!r)
         return;
+    if (r->kind == KIND_ACTION)
+    {
+        g_autofree char *command = g_strdup(r->target);
+        enter_action(command);
+        return;
+    }
     if (r->kind == KIND_CALC)
     {
         wl_copy(ui.wl, r->target);
@@ -1054,7 +1101,7 @@ static void set_busy(bool busy)
 
 static void on_chat_changed(void *data)
 {
-    if (ui.mode != MODE_AI)
+    if (ui.mode == MODE_SEARCH || chat_showing_actions() != (ui.mode == MODE_ACTIONS))
         return;
     invalidate_body();
     update_height();
@@ -1078,15 +1125,19 @@ static void ask_for_key(bool explain)
 
 static void gemini_text(const char *delta, void *data)
 {
+    chat_use_actions(false);
     chat_append_answer(delta);
+    chat_use_actions(ui.mode == MODE_ACTIONS);
 }
 
 static void gemini_finished(const char *error, void *data)
 {
+    chat_use_actions(false);
     chat_end_question();
     chat_close_card();
     if (error)
         chat_add_error(error);
+    chat_use_actions(ui.mode == MODE_ACTIONS);
 }
 
 static void gemini_busy_changed(bool busy, void *data)
@@ -1097,6 +1148,7 @@ static void gemini_busy_changed(bool busy, void *data)
 
 static void gemini_key_checked(bool valid, const char *message, void *data)
 {
+    chat_use_actions(false);
     ui.checking_key = false;
     if (ui.mode == MODE_AI)
         set_busy(gemini_busy());
@@ -1104,17 +1156,25 @@ static void gemini_key_checked(bool valid, const char *message, void *data)
     {
         g_autofree char *text = g_strdup_printf(T("Google did not accept this key: %s"), message);
         chat_add_error(text);
-        entry_select_all(&ui.entry);
-        invalidate_field();
+        if (ui.mode == MODE_AI)
+        {
+            entry_select_all(&ui.entry);
+            invalidate_field();
+        }
+        chat_use_actions(ui.mode == MODE_ACTIONS);
         return;
     }
     ui.asking_key = false;
-    entry_set_secret(&ui.entry, false);
-    entry_set_text(&ui.entry, "");
+    if (ui.mode == MODE_AI)
+    {
+        entry_set_secret(&ui.entry, false);
+        entry_set_text(&ui.entry, "");
+    }
     chat_clear();
     chat_add_note(T("Ready. Ask anything, or have Gemini do something on this computer: what only reads runs at once, and it asks you before anything is deleted, overwritten or uninstalled."),
                   COLOR_TEXT);
     caret_restart();
+    chat_use_actions(ui.mode == MODE_ACTIONS);
 }
 
 static void gemini_key_rejected(void *data)
@@ -1135,14 +1195,18 @@ static const GeminiHandler gemini_handler = {
 
 static void tool_activity(const char *text, const char *icon, void *data)
 {
+    chat_use_actions(ui.action_running);
     chat_add_activity(text, icon);
+    chat_use_actions(ui.mode == MODE_ACTIONS);
 }
 
 static void tool_ask(DangerLevel level, const char *title, const char *warning, const char *detail, void *data)
 {
     // A question waits for the user; it does not pop up over what they are doing
     CardLevel card = level == DANGER_SEVERE ? CARD_DANGER : level == DANGER_DELETE || warning ? CARD_WARNING : CARD_PLAIN;
+    chat_use_actions(ui.action_running);
     chat_ask(card, title, warning, detail);
+    chat_use_actions(ui.mode == MODE_ACTIONS);
 }
 
 // What Gemini opens gets a token first, so its window takes the focus; the
@@ -1227,7 +1291,6 @@ static void ensure_ai(void)
     if (ui.ai_ready)
         return;
     ui.ai_ready = true;
-    tools_init(&tools_handler, NULL);
     gemini_init(&gemini_handler, NULL);
     gemini_warm();
 }
@@ -1272,6 +1335,11 @@ static void submit(void)
     g_autofree char *text = g_strstrip(g_strdup(entry_text(&ui.entry)));
     if (!*text || ui.checking_key)
         return;
+    if (ui.action_running)
+    {
+        chat_add_error(T("Finish the current request first."));
+        return;
+    }
     if (ui.asking_key)
     {
         ui.checking_key = true;
@@ -1292,7 +1360,9 @@ static void new_chat(void)
 {
     if (ui.ai_ready)
         gemini_reset();
+    chat_use_actions(false);
     chat_clear();
+    chat_use_actions(ui.mode == MODE_ACTIONS);
     g_clear_pointer(&ui.prompt_text, g_free);
     if (ui.mode == MODE_AI)
     {
@@ -1305,18 +1375,247 @@ static void new_chat(void)
     update_height();
 }
 
+// --- Local actions and file operations
+
+static void action_lines(GString *text, JsonArray *items)
+{
+    for (guint i = 0; items && i < json_array_get_length(items); ++i)
+    {
+        const char *item = string_at(items, i, "");
+        if (*item)
+            g_string_append_printf(text, "• %s\n", item);
+    }
+}
+
+static void action_list(GString *text, JsonArray *items)
+{
+    for (guint i = 0; items && i < json_array_get_length(items); ++i)
+    {
+        JsonObject *item = object_at(items, i);
+        if (!item)
+            continue;
+        const char *path = string_member(item, "path", string_member(item, "to", ""));
+        const char *error = string_member(item, "error", "");
+        const char *title = string_member(item, "title", "");
+        const char *url = string_member(item, "url", "");
+        const char *action = string_member(item, "action", "");
+        if (*path)
+            g_string_append_printf(text, "• %s%s%s\n", path, *error ? " — " : "", error);
+        if (*action)
+            g_string_append_printf(text, "• %s · %s · %s %" G_GINT64_FORMAT "\n%s\n", T(action),
+                string_member(item, "folder", ""), T("Undoable items"),
+                json_object_get_int_member(item, "undoable_items"), string_member(item, "id", ""));
+        if (*title)
+            g_string_append_printf(text, "**%s**\n%s\n", title, url);
+        if (json_object_has_member(item, "version"))
+        {
+            const char *fields[] = {"permissions", "host_permissions", "optional_permissions", "optional_host_permissions",
+                "data_collection_permissions", "optional_data_collection_permissions"};
+            const char *labels[] = {"Permissions", "Site access", "Optional permissions", "Optional site access",
+                "Data collection", "Optional data collection"};
+            g_string_append_printf(text, "%s %s\n", T("Version"), string_member(item, "version", ""));
+            bool listed = false;
+            for (guint j = 0; j < G_N_ELEMENTS(fields); ++j)
+            {
+                JsonArray *values = array_member(item, fields[j]);
+                if (!values || !json_array_get_length(values))
+                    continue;
+                listed = true;
+                g_string_append_printf(text, "%s\n", T(labels[j]));
+                action_lines(text, values);
+            }
+            if (!listed)
+                g_string_append_printf(text, "%s\n", T("No permissions listed by the store."));
+            g_string_append_c(text, '\n');
+        }
+    }
+}
+
+static char *action_report(JsonObject *result)
+{
+    g_autoptr(GString) text = g_string_new(NULL);
+    const char *counts[] = {"created", "transferred", "completed", "failed", "undone", "skipped", "matches", "tabs_opened"};
+    const char *labels[] = {"Created", "Transferred", "Completed", "Failed", "Undone", "Skipped", "Matches", "Tabs opened"};
+    for (guint i = 0; i < G_N_ELEMENTS(counts); ++i)
+    {
+        if (json_object_has_member(result, counts[i]))
+            g_string_append_printf(text, "%s %" G_GINT64_FORMAT "\n", T(labels[i]), json_object_get_int_member(result, counts[i]));
+    }
+    const char *values[] = {"workspace", "folder", "destination", "archive", "output", "title", "url", "summary", "ocr_text"};
+    for (guint i = 0; i < G_N_ELEMENTS(values); ++i)
+    {
+        const char *value = string_member(result, values[i], "");
+        if (*value)
+            g_string_append_printf(text, "%s\n", value);
+    }
+    if (bool_member(result, "saved", false))
+        g_string_append_printf(text, "%s\n", T("Workspace saved."));
+    if (bool_member(result, "copied", false))
+        g_string_append_printf(text, "%s\n", T("Copied to the clipboard."));
+    if (json_object_has_member(result, "terminal_opened") && !bool_member(result, "terminal_opened", false))
+        g_string_append_printf(text, "%s\n", T("The workspace terminal could not be started."));
+    const char *lists[] = {"operations", "results", "entries", "failures", "tabs", "addons"};
+    for (guint i = 0; i < G_N_ELEMENTS(lists); ++i)
+        action_list(text, array_member(result, lists[i]));
+    const char *rows[] = {"first_names", "outputs", "workspaces", "missing"};
+    for (guint i = 0; i < G_N_ELEMENTS(rows); ++i)
+        action_lines(text, array_member(result, rows[i]));
+    const char *error = string_member(result, "error", "");
+    if (*error)
+        g_string_append_printf(text, "%s\n", T(error));
+    const char *history_error = string_member(result, "history_error", "");
+    if (*history_error)
+        g_string_append_printf(text, "%s\n", T(history_error));
+    if (!text->len)
+        g_string_append(text, T("No entries yet."));
+    return g_strdup(text->str);
+}
+
+static void progress_text(char *text)
+{
+    if (g_strcmp0(text, ui.action_progress) != 0)
+    {
+        // The cached Pango layout can still refer to the previous label.
+        ui.placeholder = NULL;
+        g_clear_object(&ui.placeholder_layout);
+        g_free(ui.action_progress);
+        ui.action_progress = text;
+        invalidate_field();
+    }
+    else
+        g_free(text);
+}
+
+static gboolean action_progress(gpointer data)
+{
+    guint done = 0, total = 0;
+    if (tools_local_progress(&done, &total) && total > 0)
+        progress_text(g_strdup_printf(T("Working… %u / %u"), done, total));
+    return G_SOURCE_CONTINUE;
+}
+
+static void action_finished(JsonObject *result, void *data)
+{
+    const char *tool = data;
+    if (ui.capture_pending && !wl_shown(ui.wl))
+        ui_show();
+    ui.capture_pending = false;
+    ui.action_running = false;
+    g_clear_handle_id(&ui.action_timer, g_source_remove);
+    progress_text(NULL);
+    if (ui.mode == MODE_ACTIONS)
+        set_busy(false);
+    JsonObject *retry = object_member(result, "retry");
+    if (retry || (json_object_has_member(result, "error") &&
+        (g_str_equal(tool, "zip_files") || g_str_equal(tool, "merge_pdfs"))))
+    {
+        g_clear_pointer(&ui.retry_args, json_object_unref);
+        ui.retry_args = json_object_ref(retry ? retry : ui.action_args);
+        ui.retry_tool = tool;
+    }
+    g_clear_pointer(&ui.action_args, json_object_unref);
+    const char *path = string_member(result, "output", string_member(result, "archive",
+        string_member(result, "destination", string_member(result, "folder", ""))));
+    if (g_path_is_absolute(path))
+    {
+        g_free(ui.action_path);
+        ui.action_path = g_strdup(path);
+    }
+    g_autofree char *report = action_report(result);
+    chat_use_actions(true);
+    chat_append_answer(report);
+    chat_end_answer();
+    if (ui.retry_args)
+        chat_add_note(T("Ctrl+R retries the failed items. Ctrl+Z undoes the latest file operation."), COLOR_GRAY);
+    chat_use_actions(ui.mode == MODE_ACTIONS);
+    json_object_unref(result);
+}
+
+static void start_action(const char *tool, JsonObject *args)
+{
+    if (ui.action_running || gemini_busy() || ui.checking_key)
+    {
+        chat_add_error(T("Finish the current request first."));
+        return;
+    }
+    ui.action_running = true;
+    ui.action_args = json_object_ref(args);
+    progress_text(g_strdup(T("Working…")));
+    set_busy(true);
+    ui.action_timer = g_timeout_add(200, action_progress, NULL);
+    if (g_str_equal(tool, "ocr_region") && !json_object_has_member(args, "path"))
+    {
+        ui.capture_pending = true;
+        ui_hide();
+    }
+    tools_execute_local(tool, args, action_finished, (void *)tool);
+}
+
+static void submit_action(const char *text)
+{
+    if (ui.action_running)
+        return;
+    g_autoptr(LocalAction) action = local_action_parse(text);
+    chat_add_prompt(text);
+    if (!action)
+    {
+        chat_add_error(T("Run7 command not found. Type “run7 commands” for examples."));
+        return;
+    }
+    if (g_str_equal(action->tool, "local_help"))
+    {
+        chat_add_note(T("create 52 sa.txt here\nzip selection\nrename selection holiday-001.jpg\nresize selection 1280\n"
+            "merge pdf selection\nread text from screen\nsummarize this tab\nfind tabs example\ncompare extensions uBlock Origin, Privacy Badger\n"
+            "save workspace Win7Nux | ~/projects/Win7Nux | https://github.com/BuggingDev/Win7Nux\nopen workspace Win7Nux\n"
+            "Ctrl+J opens operations · Esc cancels · Ctrl+Z undoes · Ctrl+O opens the result"), COLOR_TEXT);
+        return;
+    }
+    const char *selection_tools[] = {"zip_files", "batch_rename", "resize_images", "merge_pdfs", "transfer_files"};
+    for (guint i = 0; i < G_N_ELEMENTS(selection_tools); ++i)
+    {
+        if (!g_str_equal(action->tool, selection_tools[i]))
+            continue;
+        JsonArray *paths = json_array_new();
+        const char *const *selected = focus_selected();
+        for (guint j = 0; selected && selected[j]; ++j)
+            json_array_add_string_element(paths, selected[j]);
+        json_object_set_array_member(action->args, "paths", paths);
+        break;
+    }
+    entry_set_text(&ui.entry, "");
+    caret_restart();
+    start_action(action->tool, action->args);
+}
+
+static void enter_action(const char *text)
+{
+    set_mode(MODE_ACTIONS);
+    if (*text)
+        submit_action(text);
+}
+
 // --- Modes
 
 static void set_mode(Mode mode)
 {
     if (mode == ui.mode)
         return;
-    if (mode == MODE_AI)
+    if (ui.mode == MODE_SEARCH)
     {
         g_free(ui.search_text);
         ui.search_text = g_strdup(entry_text(&ui.entry));
+    }
+    else if (ui.mode == MODE_AI && !ui.asking_key)
+    {
+        g_free(ui.prompt_text);
+        ui.prompt_text = g_strdup(entry_text(&ui.entry));
+    }
+    ui.mode = mode;
+    chat_use_actions(mode == MODE_ACTIONS);
+    entry_set_secret(&ui.entry, false);
+    if (mode == MODE_AI)
+    {
         ensure_ai();
-        ui.mode = MODE_AI;
         if (!gemini_has_key())
         {
             ask_for_key(chat_empty());
@@ -1329,15 +1628,13 @@ static void set_mode(Mode mode)
         }
         set_busy(gemini_busy() || ui.checking_key);
     }
+    else if (mode == MODE_ACTIONS)
+    {
+        entry_set_text(&ui.entry, "");
+        set_busy(ui.action_running);
+    }
     else
     {
-        if (!ui.asking_key)
-        {
-            g_free(ui.prompt_text);
-            ui.prompt_text = g_strdup(entry_text(&ui.entry));
-        }
-        ui.mode = MODE_SEARCH;
-        entry_set_secret(&ui.entry, false);
         set_busy(false);
         entry_set_text(&ui.entry, ui.search_text ? ui.search_text : "");
         search(ui.search_text);
@@ -1430,7 +1727,8 @@ static void on_focus(void *data, bool focused)
 static void on_key(void *data, xkb_keysym_t sym, const char *text, unsigned mods)
 {
     bool ai = ui.mode == MODE_AI;
-    bool asking = ai && chat_asking();
+    bool actions = ui.mode == MODE_ACTIONS;
+    bool asking = (ai || actions) && chat_asking();
     switch (sym)
     {
         case XKB_KEY_Tab:
@@ -1443,7 +1741,7 @@ static void on_key(void *data, xkb_keysym_t sym, const char *text, unsigned mods
             }
             else
             {
-                set_mode(ai ? MODE_SEARCH : MODE_AI);
+                set_mode(ai || actions ? MODE_SEARCH : MODE_AI);
             }
             return;
         case XKB_KEY_Left:
@@ -1460,6 +1758,8 @@ static void on_key(void *data, xkb_keysym_t sym, const char *text, unsigned mods
         case XKB_KEY_Escape:
             if (asking)
                 answer(false);
+            else if (actions && tools_cancel_local())
+                progress_text(g_strdup(T("Cancelling…")));
             else if (ai && gemini_busy())
                 stop_ai();
             else
@@ -1478,6 +1778,12 @@ static void on_key(void *data, xkb_keysym_t sym, const char *text, unsigned mods
             {
                 submit();
             }
+            else if (actions)
+            {
+                g_autofree char *command = g_strstrip(g_strdup(entry_text(&ui.entry)));
+                if (*command)
+                    submit_action(command);
+            }
             else
             {
                 run_current();
@@ -1495,7 +1801,7 @@ static void on_key(void *data, xkb_keysym_t sym, const char *text, unsigned mods
             bool up = sym == XKB_KEY_Up || sym == XKB_KEY_KP_Up || sym == XKB_KEY_Page_Up || sym == XKB_KEY_KP_Page_Up;
             bool page = sym == XKB_KEY_Page_Up || sym == XKB_KEY_KP_Page_Up || sym == XKB_KEY_Page_Down || sym == XKB_KEY_KP_Page_Down;
             int sign = up ? -1 : 1;
-            if (ai)
+            if (ai || actions)
             {
                 chat_scroll(sign * (page ? 5 : 1));
                 invalidate_body();
@@ -1510,10 +1816,39 @@ static void on_key(void *data, xkb_keysym_t sym, const char *text, unsigned mods
             break;
     }
     unsigned lower = xkb_keysym_to_lower(sym);
-    if (ai && (mods & (MOD_CTRL | MOD_ALT | MOD_SHIFT)) == MOD_CTRL && lower == XKB_KEY_n)
+    if (!asking && (mods & (MOD_CTRL | MOD_ALT | MOD_SHIFT)) == MOD_CTRL)
     {
-        new_chat();
-        return;
+        if (lower == XKB_KEY_j)
+        {
+            if (!ui.action_running)
+                enter_action("jobs");
+            else
+                set_mode(MODE_ACTIONS);
+            return;
+        }
+        if (ai && lower == XKB_KEY_n && !ui.action_running)
+        {
+            new_chat();
+            return;
+        }
+        if (actions && !ui.action_running && lower == XKB_KEY_z)
+        {
+            submit_action("undo");
+            return;
+        }
+        if (actions && !ui.action_running && lower == XKB_KEY_r && ui.retry_args)
+        {
+            g_autoptr(JsonObject) args = g_steal_pointer(&ui.retry_args);
+            chat_add_prompt(T("Retry failed items"));
+            start_action(ui.retry_tool, args);
+            return;
+        }
+        if (actions && !ui.action_running && lower == XKB_KEY_o && ui.action_path)
+        {
+            Result result = {.kind = KIND_PATH, .id = "action-output", .target = ui.action_path};
+            tool_run(&result, NULL);
+            return;
+        }
     }
     bool changed = false;
     if (entry_key(&ui.entry, ui.wl, sym, text, mods, &changed))
@@ -1523,7 +1858,7 @@ static void on_key(void *data, xkb_keysym_t sym, const char *text, unsigned mods
             search(entry_text(&ui.entry));
         return;
     }
-    if (ai && (mods & (MOD_CTRL | MOD_ALT)) == MOD_CTRL && lower == XKB_KEY_c)
+    if ((ai || actions) && (mods & (MOD_CTRL | MOD_ALT)) == MOD_CTRL && lower == XKB_KEY_c)
     {
         // Ctrl+C with nothing selected: the last answer
         g_autofree char *last = chat_last_answer();
@@ -1559,11 +1894,25 @@ static void press_send(void)
     {
         case SEND_GO:
             ui.sent_at = now_ms();
-            submit();
+            if (ui.mode == MODE_ACTIONS)
+            {
+                g_autofree char *command = g_strstrip(g_strdup(entry_text(&ui.entry)));
+                submit_action(command);
+            }
+            else
+                submit();
             break;
         case SEND_STOP:
             if (now_ms() - ui.sent_at >= DOUBLE_CLICK_MS)
-                stop_ai();
+            {
+                if (ui.mode == MODE_ACTIONS)
+                {
+                    if (tools_cancel_local())
+                        progress_text(g_strdup(T("Cancelling…")));
+                }
+                else
+                    stop_ai();
+            }
             break;
         case SEND_NONE:
             break;
@@ -1583,7 +1932,7 @@ static void on_motion(void *data, double x, double y)
     WlCursor cursor = inside(&edit, x, y) ? CURSOR_TEXT : CURSOR_DEFAULT;
     if (inside(&body, x, y))
     {
-        if (ui.mode == MODE_AI)
+        if (ui.mode != MODE_SEARCH)
         {
             if (chat_hover(x - body.x, y - body.y))
                 invalidate_body();
@@ -1606,7 +1955,7 @@ static void on_motion(void *data, double x, double y)
 static void on_leave(void *data)
 {
     hover_send(false);
-    if (ui.mode == MODE_AI && chat_hover(-1, -1))
+    if (ui.mode != MODE_SEARCH && chat_hover(-1, -1))
         invalidate_body();
 }
 
@@ -1686,7 +2035,7 @@ static void on_button(void *data, double x, double y, unsigned button, bool pres
 
 static void on_scroll(void *data, int steps)
 {
-    if (ui.mode == MODE_AI)
+    if (ui.mode != MODE_SEARCH)
     {
         chat_scroll(steps);
         invalidate_body();
@@ -1770,6 +2119,7 @@ bool ui_init(void)
     frames_init(scale, on_pictures, NULL);
     icons_init(scale, on_pictures, NULL);
     chat_init(on_chat_changed, NULL);
+    tools_init(&tools_handler, NULL);
     entry_init(&ui.entry);
     ui.rows = g_ptr_array_new_with_free_func(row_free);
     ui.current = -1;
@@ -1786,11 +2136,13 @@ void ui_show(void)
     ui.shown_at = now_ms();
     // Which folder Explorer showed: asked before Run7 takes the focus from it
     focus_refresh(focus_changed, NULL);
+    chat_use_actions(false);
     bool ai_waiting = ui.ai_ready && (gemini_busy() || chat_asking());
+    chat_use_actions(ui.mode == MODE_ACTIONS);
     if (ui.ai_ready && !ai_waiting && ui.hidden_at && ui.shown_at - ui.hidden_at > FORGET_AFTER_MS)
         new_chat();
     // Alt+Space searches, unless Gemini is at work or waits for an answer
-    set_mode(ai_waiting ? MODE_AI : MODE_SEARCH);
+    set_mode(ui.action_running ? MODE_ACTIONS : ai_waiting ? MODE_AI : MODE_SEARCH);
     ui.fade_start = -MODE_FADE_MS * 10;  // no fade on showing
     ui.growing = false;
     ui.want_height = target_height();

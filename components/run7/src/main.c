@@ -6,6 +6,7 @@
 //   run7 --background  starts it hidden, as the session's autostart does
 
 #include "run7.h"
+#include "browser-share.h"
 #include "settings.h"
 #include "svg.h"
 #include "ui.h"
@@ -190,6 +191,10 @@ int main(int argc, char **argv)
     // The SVG helper: no launcher, no main loop
     if (argc > 1 && strcmp(argv[1], "--render") == 0)
         return svg_main();
+    if (argc > 1 && strcmp(argv[1], "--browser-host") == 0)
+        return browser_host_main();
+    if (argc > 1 && strcmp(argv[1], "--register-browser") == 0)
+        return browser_register(RUN7_BROWSER_MANIFEST);
 
     bool background = false;
     for (int i = 1; i < argc; ++i)

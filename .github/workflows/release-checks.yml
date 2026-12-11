@@ -19,7 +19,7 @@ jobs:
         run: |
           pacman -Syu --needed --noconfirm git cmake ninja gcc pkgconf wayland wayland-protocols \
             plasma-wayland-protocols libxkbcommon cairo pango glib2 curl json-glib dbus rsync \
-            qt6-base qt6-declarative kconfig
+            qt6-base qt6-declarative kconfig python imagemagick poppler tesseract tesseract-data-eng ttf-dejavu
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false

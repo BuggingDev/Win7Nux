@@ -21,6 +21,51 @@ Type to find:
 
 Up and Down move, Enter opens, Esc hides. What you open often moves up.
 
+## Local actions
+
+Type `run7 commands` or `run7 komutları` in the launcher for examples. These
+commands use the active Explorer folder and its selection and work without an
+AI key. File changes show a destination and a preview before you approve.
+
+| Command | Action |
+| --- | --- |
+| `Burada 52 tane sa.txt oluştur` | Creates 52 files with available names |
+| `Son 7 günde indirdiğim PDF’leri bul` | Finds recent PDFs in Downloads |
+| `Seçilenleri arşivle` | Writes a ZIP for the Explorer selection |
+| `Seçilenleri tatil-001.jpg olarak adlandır` | Renames files using a numbered pattern |
+| `Seçili görselleri 1280 piksele küçült` | Writes resized PNG copies |
+| `Seçili PDF’leri birleştir` | Writes one combined PDF in selection order |
+| `Çalışma alanı kaydet Win7Nux \| ~/Win7Nux \| https://github.com/BuggingDev/Win7Nux` | Saves a named folder and related sites |
+| `Çalışma alanı aç Win7Nux` | Opens the folder, a terminal there and the saved sites |
+| `Ekrandan metin al` | Lets you select a region in Spectacle, recognizes Turkish and English text and copies it |
+
+`Ctrl+J` opens file operations. While a batch runs, the launcher shows its
+progress and Esc requests cancellation. The result lists outputs and failures.
+`Ctrl+R` retries failed items when a retry is available, `Ctrl+Z` opens the
+latest undo and `Ctrl+O` opens the last output. The saved workspace name can
+also be entered directly in search.
+
+Resize needs ImageMagick, merging needs Poppler, and screen OCR uses Spectacle,
+Tesseract's Turkish and English data, and wl-clipboard. Win7Nux installs
+these packages on Arch and CachyOS.
+
+### Browser
+
+In Waterfox, install `/usr/local/share/run7/browser/run7-browser.xpi` from
+**Add-ons → Install Add-on From File**. A different Run7 prefix puts the file
+under that prefix's `share/run7/browser` directory. Win7Nux registers the native
+host for the current user. For a standalone build, run `run7 --register-browser`.
+
+The toolbar button shares the current page or only its selected text. Run7
+can summarize it locally with `Bu sekmeyi özetle`. **Share the open tabs**
+requests the optional tab permission. Search that snapshot with
+`Açık sekmelerde Win7Nux bul`. Shares expire after 30 minutes and are stored
+in the user's runtime directory.
+
+`Eklentileri karşılaştır uBlock Origin, Privacy Badger` looks up the latest
+listed versions in Mozilla Add-ons and shows their permissions, site access and
+links to the listings. The terms you enter are sent to the store.
+
 ## Gemini
 
 Tab switches to the chat. It needs a free API key from

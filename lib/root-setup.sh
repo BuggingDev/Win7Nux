@@ -111,18 +111,28 @@ stage_gadgets() {
     done
 }
 
-RUN7_FILES=(usr/local/bin/run7 usr/local/share/applications/run7.desktop etc/xdg/autostart/run7.desktop)
+RUN7_CORE_FILES=(usr/local/bin/run7 usr/local/share/applications/run7.desktop etc/xdg/autostart/run7.desktop)
+RUN7_BROWSER_FILES=(usr/local/libexec/run7-browser-host usr/local/share/run7/browser/io.github.buggingdev.run7.json
+    usr/local/share/run7/browser/run7-browser.xpi)
+RUN7_FILES=("${RUN7_CORE_FILES[@]}" "${RUN7_BROWSER_FILES[@]}")
 GADGETS=usr/local/share/plasma/plasmoids
 
 sync_addons() { # stage
-    local stage=$1 gadget dest
-    printf '%s\n' "${RUN7_FILES[@]}" |
+    local stage=$1 gadget dest file
+    local files=("${RUN7_CORE_FILES[@]}")
+    for file in "${RUN7_BROWSER_FILES[@]}"; do
+        if [ -f "$stage/$file" ]; then files+=("$file"); fi
+    done
+    printf '%s\n' "${files[@]}" |
         rsync -cptR --no-implied-dirs --files-from=- -- "$stage/" / || return 1
     for gadget in "$stage"/"$GADGETS"/org.win7nux.gadget.*/; do
         [ -d "$gadget" ] || continue
         dest=/$GADGETS/$(basename "$gadget")
         [ ! -L "$dest" ] || { warn "gadget destination is a symlink: $dest"; return 1; }
         rsync -rlptc --omit-dir-times --delete -- "$gadget" "$dest/" || return 1
+    done
+    for file in "${RUN7_BROWSER_FILES[@]}"; do
+        if [ ! -f "$stage/$file" ]; then rm -f -- "/$file" || return 1; fi
     done
 }
 

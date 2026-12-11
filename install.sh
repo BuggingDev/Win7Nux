@@ -126,7 +126,8 @@ main() {
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local || exit 1
         cmake --build "$run7_build/center" --parallel 4 || exit 1
         DESTDIR="$stage" cmake --install "$run7_build/center" || exit 1
-        sudo bash "$here/lib/root-setup.sh" addons "$here" "$stage" "$revision"
+        sudo bash "$here/lib/root-setup.sh" addons "$here" "$stage" "$revision" || exit 1
+        /usr/local/bin/run7 --register-browser || warn "Run7 browser connection could not be registered"
     )
 
     if [ "$opt_addons" = 1 ]; then
@@ -165,7 +166,6 @@ main() {
         frameworkintegration kcompletion kio kio-extras solid libcups)
     if [ "$opt_sddm" = 1 ]; then pkgs+=(sddm sddm-kcm); fi
     pacman -Q plasma-workspace >/dev/null 2>&1 || pkgs+=(plasma-meta)
-    if [ "$opt_plymouth" = 1 ] && pacman -Q plymouth >/dev/null 2>&1; then pkgs+=(imagemagick); fi
     local attempt ok=0
     for attempt in 1 2 3; do   # mirrors time out now and then
         if sudo pacman -Syu --needed --noconfirm "${pkgs[@]}" 2>&1 | tee -a "$LOGF"; then

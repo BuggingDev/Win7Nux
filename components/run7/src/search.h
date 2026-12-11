@@ -18,6 +18,7 @@ typedef enum
     KIND_POWER,
     KIND_WEB,
     KIND_RUNNER,
+    KIND_ACTION,
 } Kind;
 
 typedef struct Runner Runner;
@@ -38,6 +39,7 @@ typedef void (*QueryChanged)(Query *query, void *data);
 
 // The local results are there at once; changed tells of the runners' answers
 Query *query_new(const char *text, QueryChanged changed, void *data);
+Query *query_action(const char *title, const char *subtitle, const char *command);
 GPtrArray *query_results(Query *query);
 bool query_pending(Query *query);
 void query_free(Query *query);

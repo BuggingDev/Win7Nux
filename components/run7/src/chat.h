@@ -20,6 +20,8 @@ typedef enum
 } ChatHit;
 
 void chat_init(void (*changed)(void *data), void *data);
+void chat_use_actions(bool actions);
+bool chat_showing_actions(void);
 void chat_add_prompt(const char *text);
 void chat_append_answer(const char *delta);
 void chat_end_answer(void);

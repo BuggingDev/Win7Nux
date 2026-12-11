@@ -6,7 +6,10 @@
 
 #include "../src/tools.h"
 #include "../src/json.h"
+#include "../src/local.h"
 
+#include <cairo.h>
+#include <cairo-pdf.h>
 #include <gio/gio.h>
 #include <glib/gstdio.h>
 #include <math.h>
@@ -172,7 +175,7 @@ static gboolean too_long(gpointer data)
 }
 
 // Runs a tool with JSON arguments, answering a card as told
-static JsonObject *call(const char *name, const char *arguments, Answer answer)
+static JsonObject *call_args(const char *name, JsonObject *args, Answer answer, bool local)
 {
     g_clear_pointer(&t.result, json_object_unref);
     g_clear_pointer(&t.title, g_free);
@@ -184,9 +187,10 @@ static JsonObject *call(const char *name, const char *arguments, Answer answer)
     g_string_truncate(t.activities, 0);
     g_string_truncate(t.sources, 0);
     g_string_truncate(t.research, 0);
-    g_autoptr(JsonParser) parser = json_parser_new();
-    JsonObject *args = parse_object(parser, arguments, -1);
-    tools_execute(name, args, done, NULL);
+    if (local)
+        tools_execute_local(name, args, done, NULL);
+    else
+        tools_execute(name, args, done, NULL);
     if (!t.result)
     {
         guint guard = g_timeout_add_seconds(60, too_long, NULL);
@@ -196,6 +200,18 @@ static JsonObject *call(const char *name, const char *arguments, Answer answer)
     if (answer != NO_CARD && !t.asked)
         printf("  %s asked nothing\n", name);
     return t.result;
+}
+
+static JsonObject *call(const char *name, const char *arguments, Answer answer)
+{
+    g_autoptr(JsonParser) parser = json_parser_new();
+    return call_args(name, parse_object(parser, arguments, -1), answer, false);
+}
+
+static JsonObject *local_call(const char *name, const char *arguments, Answer answer)
+{
+    g_autoptr(JsonParser) parser = json_parser_new();
+    return call_args(name, parse_object(parser, arguments, -1), answer, true);
 }
 
 static bool has_error(JsonObject *o)
@@ -521,6 +537,106 @@ static bool holds(const char *folder, const char *name, const char *text)
     return g_file_get_contents(path, &content, NULL, NULL) && strcmp(content, text) == 0;
 }
 
+static void draw_fixture(const char *path, bool pdf)
+{
+    cairo_surface_t *surface = pdf ? cairo_pdf_surface_create(path, 850, 220) :
+        cairo_image_surface_create(CAIRO_FORMAT_RGB24, 850, 220);
+    cairo_t *cr = cairo_create(surface);
+    cairo_set_source_rgb(cr, 1, 1, 1);
+    cairo_paint(cr);
+    cairo_select_font_face(cr, "DejaVu Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+    cairo_set_font_size(cr, 76);
+    cairo_set_source_rgb(cr, 0, 0, 0);
+    cairo_move_to(cr, 34, 128);
+    cairo_show_text(cr, "RUN7 52 FILES");
+    if (pdf)
+        cairo_show_page(cr);
+    else
+        cairo_surface_write_to_png(surface, path);
+    cairo_destroy(cr);
+    cairo_surface_destroy(surface);
+}
+
+static void local_actions(const char *home)
+{
+    g_autoptr(LocalAction) create = local_action_parse("Burada 52 tane sa.txt oluştur");
+    check(create && g_str_equal(create->tool, "create_files") && json_object_get_int_member(create->args, "count") == 52 &&
+        g_str_equal(string_member(create->args, "name", ""), "sa.txt"), "the Turkish command parses a file name and exact count");
+    if (create)
+    {
+        put(home, "offline/.keep", "");
+        json_object_set_string_member(create->args, "folder", "offline");
+        JsonObject *o = call_args(create->tool, create->args, ALLOW, true);
+        check(o && json_object_get_int_member(o, "created") == 52 && t.asked && there(home, "offline/sa (52).txt"),
+            "a Turkish bulk command finishes on the local tool path");
+    }
+    g_autoptr(LocalAction) recent = local_action_parse("Son 7 günde indirdiğim PDF’leri bul");
+    check(recent && json_object_get_int_member(recent->args, "days") == 7, "the Turkish downloads query sets the date filter");
+    g_autoptr(LocalAction) actions = local_action_parse("Seçili görselleri 1280 piksele küçült");
+    check(actions && json_object_get_int_member(actions->args, "width") == 1280, "the Turkish resize command sets its width");
+    g_autoptr(LocalAction) invalid = local_action_parse("> touch unrelated.txt");
+    check(!invalid, "shell commands remain separate from local actions");
+
+    put(home, "local-batch/first.txt", "first");
+    put(home, "local-batch/second.txt", "second");
+    put(home, "local-batch/tatil-002.txt", "occupied");
+    JsonObject *o = local_call("batch_rename",
+        "{\"pattern\":\"tatil-001.txt\",\"paths\":[\"local-batch/first.txt\",\"local-batch/second.txt\"]}", ALLOW);
+    check(o && t.asked && json_object_get_int_member(o, "completed") == 1 &&
+        json_object_get_int_member(o, "failed") == 1 && holds(home, "local-batch/tatil-002.txt", "occupied"),
+        "batch renaming previews the mapping and preserves an occupied destination");
+    g_autoptr(JsonObject) retry = o && object_member(o, "retry") ? json_object_ref(object_member(o, "retry")) : NULL;
+    g_autofree char *conflict = at(home, "local-batch/tatil-002.txt");
+    g_unlink(conflict);
+    if (retry)
+        o = call_args("batch_rename", retry, ALLOW, true);
+    check(retry && o && json_object_get_int_member(o, "completed") == 1 && holds(home, "local-batch/tatil-002.txt", "second"),
+        "retry preserves the failed item's original mapping");
+    o = local_call("undo_files", "{}", ALLOW);
+    check(o && json_object_get_int_member(o, "undone") == 1 && holds(home, "local-batch/second.txt", "second"),
+        "a single retry can be undone");
+
+    o = local_call("workspace_save", "{\"definition\":\"Deneme | local-batch | https://example.org/\"}", NO_CARD);
+    check(o && bool_member(o, "saved", false), "a workspace is saved using the focused folder tools");
+    g_autofree char *workspace = local_workspace_match("deneme");
+    check(g_strcmp0(workspace, "Deneme") == 0, "a saved workspace can be found by name");
+    o = local_call("workspace_list", "{}", NO_CARD);
+    check(o && g_strcmp0(string_at(array_member(o, "workspaces"), 0, ""), "Deneme") == 0, "saved workspaces are listed");
+
+    g_autofree char *image = at(home, "local-batch/test.png");
+    draw_fixture(image, false);
+    g_autofree char *magick = g_find_program_in_path("magick");
+    if (magick)
+    {
+        o = local_call("resize_images", "{\"width\":320,\"paths\":[\"local-batch/test.png\"]}", ALLOW);
+        g_autofree char *output = at(home, "local-batch/test-320px.png");
+        cairo_surface_t *png = cairo_image_surface_create_from_png(output);
+        check(o && t.asked && !has_error(o) && cairo_image_surface_get_width(png) == 320 && there(home, "local-batch/test.png"),
+            "resizing writes a new PNG at the requested width");
+        cairo_surface_destroy(png);
+    }
+    g_autofree char *pdfunite = g_find_program_in_path("pdfunite");
+    if (pdfunite)
+    {
+        g_autofree char *first = at(home, "local-batch/one.pdf");
+        g_autofree char *second = at(home, "local-batch/two.pdf");
+        draw_fixture(first, true);
+        draw_fixture(second, true);
+        o = local_call("merge_pdfs", "{\"paths\":[\"local-batch/one.pdf\",\"local-batch/two.pdf\"]}", ALLOW);
+        check(o && t.asked && !has_error(o) && json_object_get_int_member(o, "completed") == 2 &&
+            there(home, "local-batch/Merged.pdf") && there(home, "local-batch/one.pdf"), "PDF merging creates a separate document");
+    }
+    g_autofree char *ocr = g_find_program_in_path("tesseract");
+    if (ocr)
+    {
+        o = local_call("ocr_region", "{\"path\":\"local-batch/test.png\",\"copy\":false,\"language\":\"eng\"}", NO_CARD);
+        check(o && !has_error(o) && strstr(string_member(o, "ocr_text", ""), "RUN7 52 FILES"),
+            "OCR recognizes text on a real image");
+    }
+    check(!declared("ocr_region") && !declared("shared_summary") && !declared("workspace_open"),
+        "OCR, shared tabs and workspace operations stay on the explicit local path");
+}
+
 static void download_round_trip(const char *home)
 {
     check(declared("download"), "download is offered");
@@ -609,6 +725,7 @@ int main(void)
     t.sources = g_string_new(NULL);
     t.research = g_string_new(NULL);
     tools_init(&Handler, NULL);
+    local_actions(home);
 
     put(home, "notes.txt", "hello\n");
     put(home, "Documents/report.txt", "report\n");

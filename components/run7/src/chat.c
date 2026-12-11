@@ -106,7 +106,7 @@ typedef struct
     int top, bottom;
 } Block;
 
-static struct
+typedef struct
 {
     GPtrArray *blocks;
     GPtrArray *sources;  // Source *: the question's, shown when it is done
@@ -128,7 +128,11 @@ static struct
     int width, height, view_height, text_height;
     void (*changed)(void *data);
     void *changed_data;
-} chat;
+} ChatLog;
+
+static ChatLog logs[2];
+static ChatLog *active_log = &logs[0];
+#define chat (*active_log)
 
 // --- Markdown to Pango markup
 
@@ -845,10 +849,23 @@ static Block *add_block(BlockKind kind, const char *text, int top, int bottom)
 
 void chat_init(void (*changed)(void *data), void *data)
 {
-    chat.blocks = g_ptr_array_new_with_free_func(block_free);
-    chat.changed = changed;
-    chat.changed_data = data;
-    chat.stick = true;
+    for (guint i = 0; i < G_N_ELEMENTS(logs); ++i)
+    {
+        logs[i].blocks = g_ptr_array_new_with_free_func(block_free);
+        logs[i].changed = changed;
+        logs[i].changed_data = data;
+        logs[i].stick = true;
+    }
+}
+
+void chat_use_actions(bool actions)
+{
+    active_log = &logs[actions ? 1 : 0];
+}
+
+bool chat_showing_actions(void)
+{
+    return active_log == &logs[1];
 }
 
 void chat_end_answer(void)
@@ -985,12 +1002,15 @@ void chat_add_prompt(const char *text)
 
 static gboolean render_answer(gpointer data)
 {
+    ChatLog *previous = active_log;
+    active_log = data;
     chat.render = 0;
     if (chat.answer)
     {
         chat.answer->parsed = false;
         notify();
     }
+    active_log = previous;
     return G_SOURCE_REMOVE;
 }
 
@@ -1003,7 +1023,7 @@ void chat_append_answer(const char *delta)
     }
     g_string_append(chat.answer->text, delta);
     if (!chat.render)
-        chat.render = g_timeout_add(RENDER_DELAY_MS, render_answer, NULL);
+        chat.render = g_timeout_add(RENDER_DELAY_MS, render_answer, active_log);
 }
 
 void chat_add_activity(const char *text, const char *icon)

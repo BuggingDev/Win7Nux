@@ -49,6 +49,9 @@ typedef struct
 void tools_init(const ToolsHandler *handler, void *data);
 JsonArray *tools_declarations(void);
 void tools_execute(const char *name, JsonObject *args, ToolDone done, void *data);
+void tools_execute_local(const char *name, JsonObject *args, ToolDone done, void *data);
+bool tools_cancel_local(void);
+bool tools_local_progress(guint *done, guint *total);
 void tools_answer(bool allowed);
 void tools_cancel(void);
 // The system's name, as /etc/os-release gives it

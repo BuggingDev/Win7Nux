@@ -19,6 +19,8 @@ ctest --test-dir "$work/run7" --output-on-failure
 DESTDIR="$work/stage" cmake --install "$work/run7"
 "$work/stage/usr/local/bin/run7" --version
 test -f "$work/stage/etc/xdg/autostart/run7.desktop"
+python3 components/run7/tests/browser-host.py "$work/stage/usr/local/bin/run7" \
+    "$work/stage/usr/local/share/run7/browser/run7-browser.xpi"
 
 cmake -S components/control-center -B "$work/center" -G Ninja -DCMAKE_INSTALL_PREFIX=/usr/local
 cmake --build "$work/center" --parallel 2

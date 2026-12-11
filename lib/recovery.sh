@@ -5,6 +5,13 @@ w7n_abi_fingerprint() {
     printf '%s %s\n' "$branch" "$(pacman -Q "${W7N_ABI_PKGS[@]}" 2>/dev/null | tr '\n' ' ')"
 }
 
+w7n_aero_ready() {
+    local state=$W7N_STATE/state
+    [ ! -e "$state/pending-upgrade" ] &&
+        [ "$(cat "$state/status" 2>/dev/null || true)" = ok ] &&
+        [ "$(cat "$state/fingerprint" 2>/dev/null || true)" = "$(w7n_abi_fingerprint "Plasma/$(plasma_mm)")" ]
+}
+
 # Record only login settings Win7Nux actually changes. A user can pick
 # another session while waiting for a compatible Aero build.
 w7n_session_fallback() {

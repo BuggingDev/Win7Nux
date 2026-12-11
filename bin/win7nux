@@ -11,7 +11,8 @@ not_root() {
     [ "$(id -u)" -ne 0 ] || die "$(t 'run this as your normal user (without sudo)' 'bunu sudo olmadan, kendi kullanıcınla çalıştır')"
 }
 st=$W7N_STATE/state
-managed_aero() { [ -f "$st/user" ] && ! w7n_is_wsl; }
+native_aero() { [ -f "$st/user" ] && ! w7n_is_wsl; }
+managed_aero() { native_aero || [ -f "$st/wsl-aero" ]; }
 
 usage() {
     cat <<EOF
@@ -19,7 +20,7 @@ win7nux $(cat "$W7N_PREFIX/VERSION" 2>/dev/null)
 
   win7nux status                 $(t 'show versions and the last build result' 'sürümleri ve son derleme sonucunu göster')
   win7nux repair                 $(t 'write the Windows 7 settings again and reinstall the last build' 'Windows 7 ayarlarını yeniden yaz, son derlemeyi yeniden kur')
-  win7nux rollback [--addons]    $(t 'restore the previous compatible Aero or addon build' 'önceki uyumlu Aero derlemesini veya araçları geri yükle')
+  win7nux rollback [--aero|--addons] $(t 'restore the previous compatible Aero or addon build' 'önceki uyumlu Aero derlemesini veya araçları geri yükle')
   win7nux profile [daily|light]  $(t 'switch the desktop profile' 'masaüstü profilini değiştir')
   win7nux widgets export FILE    $(t 'save Win7Nux gadget settings' 'Win7Nux araç ayarlarını kaydet')
   win7nux widgets import FILE    $(t 'apply saved Win7Nux gadget settings' 'kaydedilen Win7Nux araç ayarlarını uygula')
@@ -48,9 +49,14 @@ case "$cmd" in
         if [ -s "$W7N_STATE/addons-previous/revision" ]; then
             printf '%-18s%s\n' "$(t 'Previous addons:' 'Önceki araçlar:')" "$(cat "$W7N_STATE/addons-previous/revision")"
         fi
+        if [ -f "$st/wsl-aero" ]; then
+            printf '%-18s%s\n' "$(t 'Installation:' 'Kurulum:')" "$(t 'WSL with Aero recovery' 'Aero kurtarmalı WSL')"
+        fi
         if managed_aero; then
             printf '%-18s%s\n' "AeroThemePlasma:" "$(cat "$st/branch" 2>/dev/null || echo '-')"
-            printf '%-18s%s\n' "$(t 'Status:' 'Durum:')" "$(cat "$st/status" 2>/dev/null || echo '-')"
+            aero_status=$(cat "$st/status" 2>/dev/null || echo '-')
+            if [ "$aero_status" = ok ] && ! w7n_aero_ready; then aero_status=pending; fi
+            printf '%-18s%s\n' "$(t 'Status:' 'Durum:')" "$aero_status"
             if [ -s "$st/failed" ]; then
                 printf '%-18s%s\n' "$(t 'Failed parts:' 'Derlenemeyen:')" "$(xargs <"$st/failed")"
             fi
@@ -64,19 +70,22 @@ case "$cmd" in
         ;;
     repair)
         not_root
-        if managed_aero; then
+        if native_aero; then
             as_root "$W7N_PREFIX/build-atp.sh" --sync && "$W7N_PREFIX/apply-user.sh" &&
                 msg "$(t 'Done. Log out and back in.' 'Tamam. Oturumu kapatıp yeniden aç.')"
+        elif managed_aero && ! w7n_aero_ready; then
+            as_root "$W7N_PREFIX/build-atp.sh" --heal
         else
             "$W7N_PREFIX/session-addons.sh" reload
         fi
         ;;
     rollback)
         case "${1:-}" in
-            ''|--addons) ;;
-            *) die "usage: win7nux rollback [--addons]" ;;
+            ''|--aero|--addons) ;;
+            *) die "usage: win7nux rollback [--aero|--addons]" ;;
         esac
-        if managed_aero && [ "${1:-}" != --addons ]; then
+        if [ "${1:-}" = --aero ] || { native_aero && [ "${1:-}" != --addons ]; }; then
+            managed_aero || die "$(t 'A managed Aero build is required.' 'Yönetilen bir Aero derlemesi gerekli.')"
             as_root "$W7N_PREFIX/build-atp.sh" --rollback
         else
             not_root
@@ -126,7 +135,7 @@ case "$cmd" in
         ;;
     uninstall)
         not_root
-        managed_aero || die "$(t 'This command requires a native Win7Nux installation.' 'Bu komut yerel Win7Nux kurulumu gerektirir.')"
+        native_aero || die "$(t 'This command requires a native Win7Nux installation.' 'Bu komut yerel Win7Nux kurulumu gerektirir.')"
         exec "$W7N_PREFIX/uninstall.sh" "$@"
         ;;
     help|-h|--help)

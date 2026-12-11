@@ -163,8 +163,13 @@ gecikme, VRR ile uyumlu. Aero efektleri yalnızca masaüstü pencerelerinde çal
 - KDE veya Qt güncellenince pacman kurulumu tamamlar, Aero derlemesi arka planda başlar. Uyumlu
   derleme hazır olana kadar giriş ekranından **Plasma** oturumunu açabilirsin. Bakım zamanlayıcısı
   bekleyen derlemeleri yeniden dener.
+- Qt tek başına güncellense de kurulu sürüme ait özgün Plasma dosyaları geri yüklenir.
+  Aynı paket sürümü yeniden kurulursa uyumlu Aero derlemesi önbellekten gelir.
 - `win7nux rollback`, varsa kurulu KDE ve Qt sürümleriyle uyumlu önceki Aero derlemesini geri
   yükler. WSL'de ve `--addons` seçeneğiyle önceki Run7 ve araç paketleri geri gelir.
+- Aero kurtarması etkinleştirilmiş WSL'de aynı RDP bağlantısı, derleme hazırlanırken bir sonraki
+  açılışta standart Plasma'yı açar. Bu oturum kendi masaüstü ayarlarını kullanır. Durumu
+  `win7nux status` ile görebilirsin.
 
 ### Komutlar
 
@@ -340,8 +345,12 @@ effects only work on desktop windows.
 
 - After a KDE or Qt upgrade, pacman finishes and queues the Aero rebuild. Select **Plasma**
   at login while a compatible Aero build is pending. The maintenance timer retries that build.
+- A Qt-only upgrade also restores the distribution's Plasma files for the installed package
+  version. Reinstalling the same package versions can restore the cached Aero build.
 - `win7nux rollback` restores the previous Aero build if it matches the installed KDE and Qt versions.
   WSL and `--addons` restore the previous Run7 and gadget packages.
+- On a managed headless WSL installation, the next RDP session starts stock Plasma with its own
+  desktop settings while Aero is pending. Check readiness with `win7nux status`.
 
 ### Commands
 

@@ -5,6 +5,7 @@
 #   root-setup.sh addons REPO_DIR STAGE REVISION   install Run7, gadgets and the control center
 #   root-setup.sh addons-rollback                restore the previous Run7 and gadgets
 #   root-setup.sh maintenance REPO_DIR enable pacman hooks and the repair timer
+#   root-setup.sh wsl-maintenance REPO_DIR enable recovery for a managed headless Aero session
 #   root-setup.sh gtk                   Windows 7 GTK theme (Windows-7-Better)
 #   root-setup.sh extras                wallpaper package, default cursor, font fallback, apps
 #   root-setup.sh waterfox              Geckium's loader in Waterfox's folder (for lib/waterfox.sh)
@@ -36,13 +37,16 @@ install_tools() {
     install -D -m 755 "$repo/bin/win7nux" /usr/local/bin/win7nux
 }
 
+install_config() {
+    install -d -m 755 "$W7N_PREFIX/config"
+    rsync -rlptc --chmod=u=rwX,go=rX --delete -- "$1/config/" "$W7N_PREFIX/config/"
+}
+
 do_files() {
     local repo=$1 user=$2
     install_tools "$repo"
     install -m 755 "$repo/uninstall.sh" "$W7N_PREFIX/uninstall.sh"
-    rm -rf "$W7N_PREFIX/config"
-    cp -R "$repo/config" "$W7N_PREFIX/config"
-    chmod -R u=rwX,go=rX "$W7N_PREFIX/config"
+    install_config "$repo"
     install -m 755 "$repo/config/win7nux-app" /usr/local/bin/win7nux-app
     install -m 755 "$repo/config/win7nux-endtask" /usr/local/bin/win7nux-endtask
 
@@ -65,15 +69,31 @@ do_files() {
     echo "$user" >"$ST/user"
 }
 
+install_aero_hooks() {
+    local repo=$1
+    install -d -m 755 /etc/pacman.d/hooks
+    install -m 644 "$repo/system/10-win7nux-guard.hook" \
+        "$repo/system/90-win7nux-rebuild.hook" /etc/pacman.d/hooks/
+    install -m 644 "$repo/system/win7nux-plasma-recovery.service" \
+        "$repo/system/win7nux-heal.service" "$repo/system/win7nux-heal.timer" /etc/systemd/system/
+    systemctl daemon-reload
+    systemctl enable --now win7nux-heal.timer || warn "could not enable win7nux-heal.timer"
+}
+
 do_maintenance() {
     local repo=$1
     install -D -m 644 "$repo/config/win7nux-firstlogin.desktop" /etc/xdg/autostart/win7nux-firstlogin.desktop
-    install -d -m 755 /etc/pacman.d/hooks
-    install -m 644 "$repo/system/10-win7nux-guard.hook" "$repo/system/80-win7nux-hidden-apps.hook" \
-        "$repo/system/90-win7nux-rebuild.hook" /etc/pacman.d/hooks/
-    install -m 644 "$repo/system/win7nux-heal.service" "$repo/system/win7nux-heal.timer" /etc/systemd/system/
-    systemctl daemon-reload
-    systemctl enable --now win7nux-heal.timer || warn "could not enable win7nux-heal.timer"
+    install -D -m 644 "$repo/system/80-win7nux-hidden-apps.hook" /etc/pacman.d/hooks/80-win7nux-hidden-apps.hook
+    install_aero_hooks "$repo"
+    systemctl enable win7nux-plasma-recovery.service
+}
+
+wsl_maintenance() {
+    w7n_is_wsl && [ -e "$ST/wsl-aero" ] || die "a managed WSL Aero session is required"
+    install_config "$1"
+    install -D -m 644 "$1/system/35-win7nux-aero-recovery.conf" \
+        /etc/systemd/system/aero-session.service.d/35-win7nux-aero-recovery.conf
+    install_aero_hooks "$1"
 }
 
 # Windows 7 style desktop gadgets (config/gadgets): Plasma widgets in
@@ -156,6 +176,7 @@ do_addons() ( # repo stage revision
         install -D -m 644 "$repo/system/40-win7nux-run7.conf" "$dropin"
         printf '%s\n' "$dropin" >>"$ST/manifest-run7.txt"
         systemctl daemon-reload
+        if [ -e "$ST/wsl-aero" ]; then wsl_maintenance "$repo"; fi
     fi
 
     if [ "$changed" = 1 ] && [ -x "$save/usr/local/bin/run7" ] && [ "$(cat "$save/revision")" != "$revision" ]; then
@@ -576,6 +597,7 @@ case "${1:-}" in
     addons) do_addons "${2:?repo dir}" "${3:?build stage}" "${4:?source revision}" ;;
     addons-rollback) do_addons_rollback ;;
     maintenance) do_maintenance "${2:?repo dir}" ;;
+    wsl-maintenance) wsl_maintenance "${2:?repo dir}" ;;
     gtk) do_gtk ;;
     extras) do_extras ;;
     apps) do_apps ;;
@@ -583,5 +605,5 @@ case "${1:-}" in
     plymouth) do_plymouth ;;
     sddm) do_sddm "${2:?user}" ;;
     dolphin) do_dolphin ;;
-    *) die "usage: $0 files|addons|addons-rollback|maintenance|gtk|extras|waterfox|apps|dolphin|plymouth|sddm" ;;
+    *) die "usage: $0 files|addons|addons-rollback|maintenance|wsl-maintenance|gtk|extras|waterfox|apps|dolphin|plymouth|sddm" ;;
 esac

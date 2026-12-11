@@ -180,7 +180,9 @@ root_part() {
 
     # updates must no longer rebuild anything
     systemctl disable --now win7nux-heal.timer >/dev/null 2>&1 || true
-    rm -f /etc/systemd/system/win7nux-heal.service /etc/systemd/system/win7nux-heal.timer
+    systemctl disable win7nux-plasma-recovery.service >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/win7nux-plasma-recovery.service \
+        /etc/systemd/system/win7nux-heal.service /etc/systemd/system/win7nux-heal.timer
     rm -f /etc/pacman.d/hooks/10-win7nux-guard.hook /etc/pacman.d/hooks/80-win7nux-hidden-apps.hook \
         /etc/pacman.d/hooks/90-win7nux-rebuild.hook
     systemctl daemon-reload

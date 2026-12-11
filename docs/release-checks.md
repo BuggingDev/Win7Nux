@@ -8,6 +8,8 @@ and pull requests.
   undo. The tests leave the current desktop's D-Bus session alone.
 - Native update and rollback tests use local Plasma package and SDDM fixtures. They check the
   nonblocking hook, preservation of a manually selected session and ABI compatibility checks.
+  The fixtures also cover a Qt-only upgrade, an interrupted transaction, a reinstall of the
+  same version and restoration from the pacman package cache.
 - The Qt tests compile the control center and run Media Player lyrics and style fixtures on QV4.
 
 ## Native Arch and CachyOS

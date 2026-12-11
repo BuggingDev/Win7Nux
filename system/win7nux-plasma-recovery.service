@@ -1,0 +1,12 @@
+[Unit]
+Description=Win7Nux: finish interrupted Plasma package recovery
+After=local-fs.target
+Before=display-manager.service aero-session.service
+ConditionPathExists=/var/lib/win7nux/state/pending-upgrade
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/win7nux/build-atp.sh --startup
+
+[Install]
+WantedBy=graphical.target

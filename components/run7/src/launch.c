@@ -102,3 +102,41 @@ bool launch_uri(const char *uri, const char *token)
     char *argv[] = { "xdg-open", (char *)uri, NULL };
     return spawn(argv, token, "open", NULL);
 }
+
+bool launch_document(const char *path, int position, const char *token)
+{
+    g_autofree char *number = g_strdup_printf("%d", ABS(position));
+    if (position > 0)
+    {
+        g_autofree char *viewer = g_find_program_in_path("okular");
+        if (viewer)
+        {
+            char *argv[] = {viewer, "--page", number, (char *)path, NULL};
+            if (spawn(argv, token, "okular", NULL))
+                return true;
+        }
+        g_autoptr(GAppInfo) browser = g_app_info_get_default_for_uri_scheme("https");
+        g_autofree char *file = g_filename_to_uri(path, NULL, NULL);
+        if (G_IS_DESKTOP_APP_INFO(browser) && file)
+        {
+            g_autofree char *page = g_strdup_printf("%s#page=%s", file, number);
+            const char *uris[] = {page, NULL};
+            const char *desktop = g_desktop_app_info_get_filename(G_DESKTOP_APP_INFO(browser));
+            if (desktop && launch_desktop_uris(desktop, uris, token))
+                return true;
+        }
+    }
+    else if (position < 0)
+    {
+        g_autofree char *editor = g_find_program_in_path("kate");
+        if (!editor)
+            editor = g_find_program_in_path("kwrite");
+        if (editor)
+        {
+            char *argv[] = {editor, "--line", number, (char *)path, NULL};
+            if (spawn(argv, token, "editor", NULL))
+                return true;
+        }
+    }
+    return launch_uri(path, token);
+}

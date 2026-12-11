@@ -54,3 +54,9 @@ static inline bool bool_member(JsonObject *o, const char *name, bool fallback)
     JsonNode *n = o ? json_object_get_member(o, name) : NULL;
     return n && JSON_NODE_HOLDS_VALUE(n) && json_node_get_value_type(n) == G_TYPE_BOOLEAN ? json_node_get_boolean(n) : fallback;
 }
+
+static inline gint64 int_member(JsonObject *o, const char *name, gint64 fallback)
+{
+    JsonNode *n = o ? json_object_get_member(o, name) : NULL;
+    return n && JSON_NODE_HOLDS_VALUE(n) && json_node_get_value_type(n) == G_TYPE_INT64 ? json_node_get_int(n) : fallback;
+}

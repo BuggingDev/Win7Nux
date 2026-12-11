@@ -721,9 +721,39 @@ GPtrArray *query_results(Query *query)
 Query *query_action(const char *title, const char *subtitle, const char *command)
 {
     Query *query = query_new("", NULL, NULL);
-    g_ptr_array_add(query->results, result_new(KIND_ACTION, "local-action", title, subtitle,
-        "system-run", T("Run7 actions"), command, 100));
+    query_add_action(query, title, subtitle, "system-run", command, false);
     return query;
+}
+
+void query_add_action(Query *query, const char *title, const char *detail, const char *icon,
+    const char *command, bool input)
+{
+    g_autofree char *id = g_strconcat("run7:", command, NULL);
+    g_ptr_array_add(query->results, result_new(input ? KIND_INPUT : KIND_ACTION, id,
+        title, detail, icon, T("Run7 actions"), command, 100));
+}
+
+void query_add_tab(Query *query, const char *title, const char *url, const char *target)
+{
+    g_autofree char *id = g_strconcat("tab:", target ? target : url, NULL);
+    Result *result = result_new(target ? KIND_TAB : KIND_URL, id, *title ? title : url,
+        url, "internet-web-browser", T("Browser tabs"), target ? target : url, 100);
+    result->category_relevance = 75;
+    g_ptr_array_add(query->results, result);
+    query_sort(query);
+}
+
+void query_add_document(Query *query, const char *path, const char *snippet, int position)
+{
+    g_autofree char *name = g_path_get_basename(path);
+    g_autofree char *folder = g_path_get_dirname(path);
+    g_autofree char *title = g_strdup_printf(position > 0 ? T("%s · Page %d") : T("%s · Line %d"),
+        name, ABS(position));
+    g_autofree char *detail = g_strdup_printf("%s — %s", snippet, folder);
+    Result *result = result_new(KIND_DOCUMENT, path, title, detail,
+        position > 0 ? "application-pdf" : "text-plain", T("File contents"), path, 100);
+    result->position = position;
+    g_ptr_array_add(query->results, result);
 }
 
 bool query_pending(Query *query)
@@ -799,6 +829,9 @@ bool result_run(const Result *r, const char *token)
         case KIND_WEB:
             ok = launch_uri(r->target, token);
             break;
+        case KIND_DOCUMENT:
+            ok = launch_document(r->target, r->position, token);
+            break;
         case KIND_POWER:
             ok = power_run(r->target);
             break;
@@ -820,6 +853,8 @@ bool result_run(const Result *r, const char *token)
         }
         case KIND_CALC:
         case KIND_ACTION:
+        case KIND_INPUT:
+        case KIND_TAB:
             return false;
     }
     if (ok && r->kind != KIND_WEB)

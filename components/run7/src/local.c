@@ -25,15 +25,15 @@ static bool word(const char *text, const char *turkish, const char *english)
     return g_str_equal(text, turkish) || g_str_equal(text, english);
 }
 
-char *local_workspace_match(const char *text)
+static char *named_match(const char *prefix, const char *text)
 {
     g_autofree char *wanted = g_utf8_casefold(text, -1);
     g_auto(GStrv) groups = settings_groups();
     for (guint i = 0; groups && groups[i]; ++i)
     {
-        if (!g_str_has_prefix(groups[i], "Workspace "))
+        if (!g_str_has_prefix(groups[i], prefix))
             continue;
-        const char *name = groups[i] + strlen("Workspace ");
+        const char *name = groups[i] + strlen(prefix);
         g_autofree char *folded = g_utf8_casefold(name, -1);
         if (g_str_equal(folded, wanted))
             return g_strdup(name);
@@ -41,11 +41,29 @@ char *local_workspace_match(const char *text)
     return NULL;
 }
 
+char *local_workspace_match(const char *text)
+{
+    return named_match("Workspace ", text);
+}
+
+char *local_workflow_match(const char *text)
+{
+    return named_match("Workflow ", text);
+}
+
 LocalAction *local_action_parse(const char *text)
 {
     g_autofree char *input = g_strstrip(g_strdup(text ? text : ""));
     if (!*input || strlen(input) > 4096 || !g_utf8_validate(input, -1, NULL))
         return NULL;
+    // Unicode case folding keeps the dot on capital Turkish İ. Command words
+    // can begin with it, while paths and names in their arguments stay intact.
+    if (g_str_has_prefix(input, "İ"))
+    {
+        char *command = g_strconcat("i", input + strlen("İ"), NULL);
+        g_free(input);
+        input = command;
+    }
     g_autofree char *folded = g_utf8_casefold(input, -1);
     if (word(folded, "işler", "jobs"))
         return action_new("file_history", "File operations");
@@ -61,6 +79,20 @@ LocalAction *local_action_parse(const char *text)
         return action_new("shared_summary", "Summarize the shared tab");
     if (word(folded, "çalışma alanları", "workspaces"))
         return action_new("workspace_list", "Saved workspaces");
+    if (word(folded, "iş akışları", "workflows"))
+        return action_new("workflow_list", "Saved workflows");
+    if (word(folded, "işe devam et", "resume job"))
+        return action_new("resume_job", "Resume a file job");
+    if (word(folded, "panodaki bağlantıyı temizle", "clean clipboard link"))
+        return action_new("clipboard_link", "Clean the clipboard link");
+    if (word(folded, "panodaki json’u biçimlendir", "format clipboard json") ||
+        g_str_equal(folded, "panodaki json'u biçimlendir"))
+        return action_new("clipboard_json", "Format clipboard JSON");
+    if (word(folded, "panodaki tabloyu csv’ye dönüştür", "convert clipboard table to csv") ||
+        g_str_equal(folded, "panodaki tabloyu csv'ye dönüştür"))
+        return action_new("clipboard_csv", "Convert the clipboard table to CSV");
+    if (word(folded, "panoyu not olarak kaydet", "save clipboard as a note"))
+        return action_new("clipboard_note", "Save the clipboard as a note");
 
     // These forms only name Run7's tools. No part of the user's phrase is
     // interpreted as a shell command.
@@ -74,6 +106,14 @@ LocalAction *local_action_parse(const char *text)
           "create_files", "Create files", "count", "name" },
         { "^son\\s+([0-9]{1,3})\\s+günde\\s+indirdiğim\\s+(pdf)[’']?leri\\s+bul$",
           "find_files", "Find recent downloads", "days", "query" },
+        { "^son\\s+([0-9]{1,3})\\s+günde(?:ki)?\\s+pdf[’']?lerde\\s+(.+?)\\s+ara$",
+          "find_content", "Search recent PDF contents", "days", "query" },
+        { "^son\\s+([0-9]{1,3})\\s+günde\\s+(.+?)\\s+geçen pdf[’']?leri bul$",
+          "find_content", "Search recent PDF contents", "days", "query" },
+        { "^(?:içerikte ara|search contents)\\s+([^|]+?)(?:\\s*\\|\\s*(.+))?$",
+          "find_content", "Search file contents", "query", "folder" },
+        { "^(?:pdf içinde ara|search pdfs)\\s+([^|]+?)(?:\\s*\\|\\s*(.+))?$",
+          "find_content", "Search PDF contents", "query", "folder" },
         { "^seçilenleri\\s+(.+?)\\s+olarak\\s+(?:yeniden\\s+)?adlandır$",
           "batch_rename", "Rename the Explorer selection", "pattern", NULL },
         { "^rename selection\\s+(.+)$",
@@ -82,12 +122,18 @@ LocalAction *local_action_parse(const char *text)
           "transfer_files", "Copy the Explorer selection", "destination", NULL },
         { "^seçilenleri\\s+(.+?)\\s+(?:klasörüne\\s+)?taşı$",
           "transfer_files", "Move the Explorer selection", "destination", NULL },
+        { "^bu klasördeki\\s+(\\S+)\\s+dosyalarını\\s+(.+?)\\s+(?:klasörüne\\s+)?kopyala$",
+          "transfer_files", "Copy matching files in this folder", "glob", "destination" },
+        { "^copy matching\\s+(\\S+)\\s+to\\s+(.+)$",
+          "transfer_files", "Copy matching files in this folder", "glob", "destination" },
         { "^(?:geri al|undo)\\s+([A-Za-z0-9-]+)$",
           "undo_files", "Undo a file operation", "operation_id", NULL },
         { "^seçili\\s+(?:görselleri|fotoğrafları)\\s+([0-9]{1,5})\\s+(?:piksele|px[’']?e)\\s+küçült$",
           "resize_images", "Resize the selected images", "width", NULL },
         { "^resize selection\\s+([0-9]{1,5})$",
           "resize_images", "Resize the selected images", "width", NULL },
+        { "^(?:seçili görselleri|convert selection to)\\s+(png|jpg|jpeg|webp)(?:\\s+biçimine dönüştür)?$",
+          "convert_images", "Convert the selected images", "format", NULL },
         { "^(?:seçili pdf[’']?leri birleştir|merge pdf selection)(?:\\s+(.+))?$",
           "merge_pdfs", "Merge the selected PDFs", "name", NULL },
         { "^açık sekmelerde\\s+(.+?)\\s+bul$|^find tabs\\s+(.+)$",
@@ -98,6 +144,14 @@ LocalAction *local_action_parse(const char *text)
           "workspace_save", "Save a workspace", "definition", NULL },
         { "^(?:çalışma alanı aç|open workspace)\\s+(.+)$",
           "workspace_open", "Open a workspace", "name", NULL },
+        { "^(?:iş akışı kaydet|save workflow)\\s+(.+)$",
+          "workflow_save", "Save a workflow", "definition", NULL },
+        { "^(?:iş akışı çalıştır|run workflow)\\s+(.+)$",
+          "workflow_run", "Run a saved workflow", "name", NULL },
+        { "^(?:işe devam et|resume job)\\s+([0-9a-z-]+)$",
+          "resume_job", "Resume a file job", "job_id", NULL },
+        { "^(?:panoyu not olarak kaydet|save clipboard as a note)\\s+(.+)$",
+          "clipboard_note", "Save the clipboard as a note", "name", NULL },
     };
     static GRegex *regex[G_N_ELEMENTS(forms)];
     for (guint i = 0; i < G_N_ELEMENTS(forms); ++i)
@@ -132,7 +186,27 @@ LocalAction *local_action_parse(const char *text)
             json_object_set_string_member(action->args, "query", "*.pdf");
         }
         if (g_str_equal(action->tool, "transfer_files"))
-            json_object_set_string_member(action->args, "action", g_str_has_suffix(folded, "kopyala") ? "copy" : "move");
+            json_object_set_string_member(action->args, "action",
+                g_str_has_suffix(folded, "kopyala") || g_str_has_prefix(folded, "copy matching ") ? "copy" : "move");
+        if (g_str_equal(action->tool, "find_content"))
+        {
+            bool recent = json_object_has_member(action->args, "days");
+            bool pdf = recent || g_str_has_prefix(folded, "pdf ") || g_str_has_prefix(folded, "search pdfs ");
+            json_object_set_boolean_member(action->args, "pdf_only", pdf);
+            const char *query = json_object_get_string_member(action->args, "query");
+            const char *quotes[][2] = {{"“", "”"}, {"\"", "\""}, {"‘", "’"}, {"'", "'"}};
+            for (guint j = 0; j < G_N_ELEMENTS(quotes); ++j)
+            {
+                gsize ends = strlen(quotes[j][0]) + strlen(quotes[j][1]);
+                if (query && strlen(query) > ends && g_str_has_prefix(query, quotes[j][0]) &&
+                    g_str_has_suffix(query, quotes[j][1]))
+                {
+                    g_autofree char *term = g_strndup(query + strlen(quotes[j][0]), strlen(query) - ends);
+                    json_object_set_string_member(action->args, "query", term);
+                    break;
+                }
+            }
+        }
         return action;
     }
     return NULL;

@@ -1008,9 +1008,30 @@ static const struct wl_data_device_listener device_listener = {
 
 typedef struct
 {
-    Wl *wl;
+    WlClipboardFunc done;
+    void *data;
     GString *text;
+    int fd;
+    guint timeout, source;
 } PasteRead;
+
+static void paste_finish(PasteRead *p, bool valid)
+{
+    g_clear_handle_id(&p->source, g_source_remove);
+    g_clear_handle_id(&p->timeout, g_source_remove);
+    close(p->fd);
+    p->done(p->data, valid ? p->text->str : NULL);
+    g_string_free(p->text, TRUE);
+    g_free(p);
+}
+
+static gboolean paste_timeout(gpointer data)
+{
+    PasteRead *p = data;
+    p->timeout = 0;
+    paste_finish(p, false);
+    return G_SOURCE_REMOVE;
+}
 
 static gboolean paste_read(gint fd, GIOCondition condition, gpointer data)
 {
@@ -1021,37 +1042,54 @@ static gboolean paste_read(gint fd, GIOCondition condition, gpointer data)
         return G_SOURCE_CONTINUE;
     if (n > 0)
     {
-        if (p->text->len < (1 << 20))
+        if (p->text->len + n <= (1 << 20))
+        {
             g_string_append_len(p->text, chunk, n);
-        return G_SOURCE_CONTINUE;
+            return G_SOURCE_CONTINUE;
+        }
     }
-    close(fd);
-    if (g_utf8_validate(p->text->str, p->text->len, NULL) && p->wl->handler->paste)
-        p->wl->handler->paste(p->wl->data, p->text->str);
-    g_string_free(p->text, TRUE);
-    g_free(p);
+    p->source = 0;
+    paste_finish(p, n == 0 && g_utf8_validate(p->text->str, p->text->len, NULL));
     return G_SOURCE_REMOVE;
 }
 
-void wl_paste(Wl *wl)
+void wl_read_clipboard(Wl *wl, WlClipboardFunc done, void *data)
 {
     if (wl->source && wl->copied)
     {
-        wl->handler->paste(wl->data, wl->copied);
+        done(data, wl->copied);
         return;
     }
     Offer *o = wl->selection ? wl_data_offer_get_user_data(wl->selection) : NULL;
     int fds[2];
     if (!o || o->rank < 0 || pipe2(fds, O_CLOEXEC) < 0)
+    {
+        done(data, NULL);
         return;
+    }
     fcntl(fds[0], F_SETFL, O_NONBLOCK);
     wl_data_offer_receive(wl->selection, TextTypes[o->rank], fds[1]);
     close(fds[1]);
     wl_display_flush(wl->display);
     PasteRead *p = g_new0(PasteRead, 1);
-    p->wl = wl;
+    p->done = done;
+    p->data = data;
+    p->fd = fds[0];
     p->text = g_string_new(NULL);
-    g_unix_fd_add(fds[0], G_IO_IN | G_IO_HUP | G_IO_ERR, paste_read, p);
+    p->source = g_unix_fd_add(fds[0], G_IO_IN | G_IO_HUP | G_IO_ERR, paste_read, p);
+    p->timeout = g_timeout_add_seconds(4, paste_timeout, p);
+}
+
+static void paste_to_entry(void *data, const char *text)
+{
+    Wl *wl = data;
+    if (text && wl->handler->paste)
+        wl->handler->paste(wl->data, text);
+}
+
+void wl_paste(Wl *wl)
+{
+    wl_read_clipboard(wl, paste_to_entry, wl);
 }
 
 static void source_target(void *data, struct wl_data_source *source, const char *mime)

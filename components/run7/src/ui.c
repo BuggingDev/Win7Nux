@@ -2,7 +2,9 @@
 
 #include "ui.h"
 
+#include "browser-share.h"
 #include "chat.h"
+#include "content.h"
 #include "draw.h"
 #include "entry.h"
 #include "focus.h"
@@ -99,6 +101,7 @@ static struct
 
     // Search
     Query *query;
+    JsonObject *tab_snapshot;
     char *query_text;
     GPtrArray *rows;
     bool rows_fresh;  // the rows are the current query's
@@ -948,6 +951,65 @@ static void query_changed(Query *query, void *data)
         run_selected();
 }
 
+static Query *context_results(void)
+{
+    Query *query = query_new("", NULL, NULL);
+    const char *folder = focus_folder();
+    if (!folder)
+        return query;
+    const char *const *selected = focus_selected();
+    guint files = 0, images = 0, pdfs = 0, count = 0;
+    for (; selected && selected[count]; ++count)
+    {
+        if (!g_file_test(selected[count], G_FILE_TEST_IS_REGULAR))
+            continue;
+        ++files;
+        images += tools_image_suffix(selected[count]) != NULL;
+        pdfs += content_is_pdf(selected[count]);
+    }
+    g_autofree char *detail = count ? g_strdup_printf(T("%u selected · %s"), count, folder) : g_strdup(folder);
+    if (!count)
+    {
+        query_add_action(query, T("Search this folder's contents"), detail, "system-search", T("search contents "), true);
+        query_add_action(query, T("Create a file here"), detail, "document-new", T("create 1 note.txt here"), true);
+        return query;
+    }
+    if (images == count)
+    {
+        query_add_action(query, T("Resize to 1280 pixels"), detail, "image-x-generic", "resize selection 1280", false);
+        query_add_action(query, T("Convert to WebP"), detail, "image-x-generic", "convert selection to webp", false);
+    }
+    if (pdfs >= 2 && pdfs == count)
+        query_add_action(query, T("Merge the selected PDFs"), detail, "application-pdf", "merge pdf selection", false);
+    if (files == count)
+        query_add_action(query, T("Number the selected files"), detail, "edit-rename", T("rename selection file-001{ext}"), true);
+    query_add_action(query, T("Archive the Explorer selection"), detail, "package-x-generic", "zip selection", false);
+    return query;
+}
+
+static void add_matching_tabs(Query *query, const char *text)
+{
+    JsonArray *tabs = array_member(ui.tab_snapshot, "tabs");
+    if (!tabs || g_utf8_strlen(text, -1) < 2)
+        return;
+    g_autofree char *needle = g_utf8_casefold(text, -1);
+    guint matches = 0;
+    for (guint i = 0; i < json_array_get_length(tabs) && matches < 20; ++i)
+    {
+        JsonObject *tab = object_at(tabs, i);
+        const char *title = string_member(tab, "title", "");
+        const char *url = string_member(tab, "url", "");
+        g_autofree char *folded_title = g_utf8_casefold(title, -1);
+        g_autofree char *folded_url = g_utf8_casefold(url, -1);
+        if (*url && (strstr(folded_title, needle) || strstr(folded_url, needle)))
+        {
+            g_autofree char *target = browser_tab_target(ui.tab_snapshot, tab);
+            query_add_tab(query, title, url, target);
+            ++matches;
+        }
+    }
+}
+
 static void search(const char *text)
 {
     g_autofree char *words = g_strstrip(g_strdup(text ? text : ""));
@@ -961,6 +1023,12 @@ static void search(const char *text)
     g_clear_pointer(&ui.query, query_free);
     if (!*ui.query_text)
     {
+        ui.query = context_results();
+        if (query_results(ui.query)->len)
+        {
+            show_results(true);
+            return;
+        }
         clear_rows();
         set_message(NULL);
         ui.rows_fresh = true;
@@ -971,6 +1039,7 @@ static void search(const char *text)
     int64_t started = g_get_monotonic_time();
     g_autoptr(LocalAction) action = local_action_parse(ui.query_text);
     g_autofree char *workspace = action ? NULL : local_workspace_match(ui.query_text);
+    g_autofree char *workflow = action || workspace ? NULL : local_workflow_match(ui.query_text);
     if (action)
     {
         g_autofree char *detail = NULL;
@@ -988,8 +1057,16 @@ static void search(const char *text)
         g_autofree char *command = g_strconcat("open workspace ", workspace, NULL);
         ui.query = query_action(workspace, T("Open a workspace"), command);
     }
+    else if (workflow)
+    {
+        g_autofree char *command = g_strconcat("run workflow ", workflow, NULL);
+        ui.query = query_action(workflow, T("Run a saved workflow"), command);
+    }
     else
+    {
         ui.query = query_new(ui.query_text, query_changed, NULL);
+        add_matching_tabs(ui.query, ui.query_text);
+    }
     ui.rows_fresh = false;
     g_debug("search: %u local results in %.2f ms", query_results(ui.query)->len,
             (g_get_monotonic_time() - started) / 1000.0);
@@ -1044,6 +1121,24 @@ static void run_selected(void)
     {
         g_autofree char *command = g_strdup(r->target);
         enter_action(command);
+        return;
+    }
+    if (r->kind == KIND_INPUT)
+    {
+        entry_set_text(&ui.entry, r->target);
+        caret_restart();
+        search(entry_text(&ui.entry));
+        return;
+    }
+    if (r->kind == KIND_TAB)
+    {
+        if (browser_activate_tab(r->target))
+            ui_hide();
+        else
+        {
+            enter_action("");
+            chat_add_error(T("Share the open tabs again to reconnect to the browser."));
+        }
         return;
     }
     if (r->kind == KIND_CALC)
@@ -1320,6 +1415,11 @@ static void focus_changed(void *data)
     }
     g_clear_object(&ui.placeholder_layout);
     invalidate_field();
+    if (wl_shown(ui.wl) && ui.mode == MODE_SEARCH && !*entry_text(&ui.entry))
+    {
+        g_clear_pointer(&ui.query_text, g_free);
+        search("");
+    }
 }
 
 static void stop_ai(void)
@@ -1431,17 +1531,40 @@ static void action_list(GString *text, JsonArray *items)
     }
 }
 
+static void action_jobs(GString *text, JsonArray *jobs)
+{
+    for (guint i = 0; jobs && i < json_array_get_length(jobs); ++i)
+    {
+        JsonObject *job = object_at(jobs, i);
+        g_string_append_printf(text, "• %s · %s\n", T(string_member(job, "action", "")), string_member(job, "folder", ""));
+        g_string_append_printf(text, T("%" G_GINT64_FORMAT "/%" G_GINT64_FORMAT " complete · %" G_GINT64_FORMAT " need attention"),
+            int_member(job, "job_done", 0), int_member(job, "job_total", 0), int_member(job, "job_conflicts", 0));
+        g_string_append_printf(text, "\n%s\n", string_member(job, "job_id", ""));
+        JsonArray *samples = array_member(job, "samples");
+        for (guint j = 0; samples && j < json_array_get_length(samples); ++j)
+        {
+            JsonObject *sample = object_at(samples, j);
+            const char *error = string_member(sample, "error", "");
+            g_string_append_printf(text, "  %s · %s%s%s\n", T(string_member(sample, "status", "")),
+                string_member(sample, "path", ""), *error ? " — " : "", T(error));
+        }
+    }
+    if (jobs && json_array_get_length(jobs))
+        g_string_append_printf(text, "%s\n", T("Ctrl+R resumes the newest unfinished job."));
+}
+
 static char *action_report(JsonObject *result)
 {
     g_autoptr(GString) text = g_string_new(NULL);
-    const char *counts[] = {"created", "transferred", "completed", "failed", "undone", "skipped", "matches", "tabs_opened"};
-    const char *labels[] = {"Created", "Transferred", "Completed", "Failed", "Undone", "Skipped", "Matches", "Tabs opened"};
+    const char *counts[] = {"created", "transferred", "completed", "failed", "undone", "skipped", "matches", "tabs_opened", "job_remaining"};
+    const char *labels[] = {"Created", "Transferred", "Completed", "Failed", "Undone", "Skipped", "Matches", "Tabs opened",
+        "Remaining in this job"};
     for (guint i = 0; i < G_N_ELEMENTS(counts); ++i)
     {
         if (json_object_has_member(result, counts[i]))
             g_string_append_printf(text, "%s %" G_GINT64_FORMAT "\n", T(labels[i]), json_object_get_int_member(result, counts[i]));
     }
-    const char *values[] = {"workspace", "folder", "destination", "archive", "output", "title", "url", "summary", "ocr_text"};
+    const char *values[] = {"workspace", "workflow", "folder", "destination", "archive", "output", "title", "url", "summary", "ocr_text"};
     for (guint i = 0; i < G_N_ELEMENTS(values); ++i)
     {
         const char *value = string_member(result, values[i], "");
@@ -1450,6 +1573,8 @@ static char *action_report(JsonObject *result)
     }
     if (bool_member(result, "saved", false))
         g_string_append_printf(text, "%s\n", T("Workspace saved."));
+    if (bool_member(result, "workflow_saved", false))
+        g_string_append_printf(text, "%s\n", T("Workflow saved. Search for its name to run it."));
     if (bool_member(result, "copied", false))
         g_string_append_printf(text, "%s\n", T("Copied to the clipboard."));
     if (json_object_has_member(result, "terminal_opened") && !bool_member(result, "terminal_opened", false))
@@ -1457,7 +1582,8 @@ static char *action_report(JsonObject *result)
     const char *lists[] = {"operations", "results", "entries", "failures", "tabs", "addons"};
     for (guint i = 0; i < G_N_ELEMENTS(lists); ++i)
         action_list(text, array_member(result, lists[i]));
-    const char *rows[] = {"first_names", "outputs", "workspaces", "missing"};
+    action_jobs(text, array_member(result, "jobs"));
+    const char *rows[] = {"first_names", "outputs", "workspaces", "workflows", "missing"};
     for (guint i = 0; i < G_N_ELEMENTS(rows); ++i)
         action_lines(text, array_member(result, rows[i]));
     const char *error = string_member(result, "error", "");
@@ -1466,6 +1592,8 @@ static char *action_report(JsonObject *result)
     const char *history_error = string_member(result, "history_error", "");
     if (*history_error)
         g_string_append_printf(text, "%s\n", T(history_error));
+    if (bool_member(result, "scan_limited", false) && array_member(result, "documents"))
+        g_string_append_printf(text, "%s\n", T("Search limit reached. The preview includes the matches found so far."));
     if (!text->len)
         g_string_append(text, T("No entries yet."));
     return g_strdup(text->str);
@@ -1494,6 +1622,29 @@ static gboolean action_progress(gpointer data)
     return G_SOURCE_CONTINUE;
 }
 
+static void show_documents(JsonObject *result, JsonArray *documents)
+{
+    set_mode(MODE_SEARCH);
+    g_clear_pointer(&ui.query, query_free);
+    ui.query = query_new("", NULL, NULL);
+    for (guint i = 0; i < json_array_get_length(documents); ++i)
+    {
+        JsonObject *doc = object_at(documents, i);
+        int position = (int)int_member(doc, "position", 0);
+        query_add_document(ui.query, string_member(doc, "path", ""), string_member(doc, "snippet", ""),
+            bool_member(doc, "pdf", false) ? position : -position);
+    }
+    if (query_results(ui.query)->len)
+        show_results(true);
+    else
+    {
+        no_matches();
+        set_message(T(bool_member(result, "scan_limited", false) ?
+            "Search limit reached. Try a smaller folder." : "No files contain that text."));
+        invalidate_body();
+    }
+}
+
 static void action_finished(JsonObject *result, void *data)
 {
     const char *tool = data;
@@ -1505,8 +1656,16 @@ static void action_finished(JsonObject *result, void *data)
     progress_text(NULL);
     if (ui.mode == MODE_ACTIONS)
         set_busy(false);
+    const char *clipboard = string_member(result, "clipboard_result", NULL);
+    if (clipboard && wl_shown(ui.wl))
+    {
+        wl_copy(ui.wl, clipboard);
+        json_object_set_boolean_member(result, "copied", true);
+    }
     JsonObject *retry = object_member(result, "retry");
-    if (retry || (json_object_has_member(result, "error") &&
+    if (json_object_has_member(result, "job_id"))
+        g_clear_pointer(&ui.retry_args, json_object_unref);
+    else if (retry || (json_object_has_member(result, "error") &&
         (g_str_equal(tool, "zip_files") || g_str_equal(tool, "merge_pdfs"))))
     {
         g_clear_pointer(&ui.retry_args, json_object_unref);
@@ -1527,8 +1686,34 @@ static void action_finished(JsonObject *result, void *data)
     chat_end_answer();
     if (ui.retry_args)
         chat_add_note(T("Ctrl+R retries the failed items. Ctrl+Z undoes the latest file operation."), COLOR_GRAY);
+    else if (int_member(result, "job_remaining", 0) > 0)
+        chat_add_note(T("Ctrl+R resumes the newest unfinished job."), COLOR_GRAY);
     chat_use_actions(ui.mode == MODE_ACTIONS);
+    JsonArray *documents = array_member(result, "documents");
+    if (documents && ui.mode == MODE_ACTIONS && wl_shown(ui.wl) && !json_object_has_member(result, "error"))
+        show_documents(result, documents);
+    if (bool_member(result, "open_result", false) && g_path_is_absolute(path))
+    {
+        Result output = {.kind = KIND_PATH, .id = "workflow-output", .target = (char *)path};
+        tool_run(&output, NULL);
+    }
     json_object_unref(result);
+}
+
+static void action_read_clipboard(void *data, const char *text)
+{
+    const char *tool = data;
+    if (text && *text)
+    {
+        json_object_set_string_member(ui.action_args, "clipboard", text);
+        tools_execute_local(tool, ui.action_args, action_finished, data);
+    }
+    else
+    {
+        JsonObject *result = json_object_new();
+        json_object_set_string_member(result, "error", "Copy text up to 1 MiB first.");
+        action_finished(result, data);
+    }
 }
 
 static void start_action(const char *tool, JsonObject *args)
@@ -1548,7 +1733,10 @@ static void start_action(const char *tool, JsonObject *args)
         ui.capture_pending = true;
         ui_hide();
     }
-    tools_execute_local(tool, args, action_finished, (void *)tool);
+    if (g_str_has_prefix(tool, "clipboard_"))
+        wl_read_clipboard(ui.wl, action_read_clipboard, (void *)tool);
+    else
+        tools_execute_local(tool, args, action_finished, (void *)tool);
 }
 
 static void submit_action(const char *text)
@@ -1567,10 +1755,13 @@ static void submit_action(const char *text)
         chat_add_note(T("create 52 sa.txt here\nzip selection\nrename selection holiday-001.jpg\nresize selection 1280\n"
             "merge pdf selection\nread text from screen\nsummarize this tab\nfind tabs example\ncompare extensions uBlock Origin, Privacy Badger\n"
             "save workspace Win7Nux | ~/projects/Win7Nux | https://github.com/BuggingDev/Win7Nux\nopen workspace Win7Nux\n"
-            "Ctrl+J opens operations · Esc cancels · Ctrl+Z undoes · Ctrl+O opens the result"), COLOR_TEXT);
+            "search contents warranty | ~/Downloads\nsave workflow Invoices | pdf 30 invoice | ~ | merge Invoices.pdf | open\n"
+            "format clipboard JSON\nclean clipboard link\nconvert clipboard table to CSV\nsave clipboard as a note\n"
+            "Ctrl+J opens operations · Ctrl+R resumes · Esc cancels · Ctrl+Z undoes · Ctrl+O opens the result"), COLOR_TEXT);
         return;
     }
-    const char *selection_tools[] = {"zip_files", "batch_rename", "resize_images", "merge_pdfs", "transfer_files"};
+    const char *selection_tools[] = {"zip_files", "batch_rename", "resize_images", "convert_images",
+        "merge_pdfs", "transfer_files", "workflow_run"};
     for (guint i = 0; i < G_N_ELEMENTS(selection_tools); ++i)
     {
         if (!g_str_equal(action->tool, selection_tools[i]))
@@ -1678,6 +1869,7 @@ static void reset_session(void)
     g_clear_pointer(&ui.search_text, g_free);
     g_clear_pointer(&ui.query_text, g_free);
     g_clear_pointer(&ui.query, query_free);
+    g_clear_pointer(&ui.tab_snapshot, json_object_unref);
     ui.run_pending = false;
     g_clear_handle_id(&ui.run_timer, g_source_remove);
     g_clear_handle_id(&ui.searching_timer, g_source_remove);
@@ -1836,11 +2028,16 @@ static void on_key(void *data, xkb_keysym_t sym, const char *text, unsigned mods
             submit_action("undo");
             return;
         }
-        if (actions && !ui.action_running && lower == XKB_KEY_r && ui.retry_args)
+        if (actions && !ui.action_running && lower == XKB_KEY_r)
         {
-            g_autoptr(JsonObject) args = g_steal_pointer(&ui.retry_args);
-            chat_add_prompt(T("Retry failed items"));
-            start_action(ui.retry_tool, args);
+            if (ui.retry_args)
+            {
+                g_autoptr(JsonObject) args = g_steal_pointer(&ui.retry_args);
+                chat_add_prompt(T("Retry failed items"));
+                start_action(ui.retry_tool, args);
+            }
+            else
+                submit_action("resume job");
             return;
         }
         if (actions && !ui.action_running && lower == XKB_KEY_o && ui.action_path)
@@ -2136,6 +2333,8 @@ void ui_show(void)
     ui.shown_at = now_ms();
     // Which folder Explorer showed: asked before Run7 takes the focus from it
     focus_refresh(focus_changed, NULL);
+    if (!ui.tab_snapshot)
+        ui.tab_snapshot = browser_tab_snapshot();
     chat_use_actions(false);
     bool ai_waiting = ui.ai_ready && (gemini_busy() || chat_asking());
     chat_use_actions(ui.mode == MODE_ACTIONS);
@@ -2143,6 +2342,8 @@ void ui_show(void)
         new_chat();
     // Alt+Space searches, unless Gemini is at work or waits for an answer
     set_mode(ui.action_running ? MODE_ACTIONS : ai_waiting ? MODE_AI : MODE_SEARCH);
+    if (ui.mode == MODE_SEARCH)
+        search(entry_text(&ui.entry));
     ui.fade_start = -MODE_FADE_MS * 10;  // no fade on showing
     ui.growing = false;
     ui.want_height = target_height();

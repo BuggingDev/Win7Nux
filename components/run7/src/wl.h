@@ -71,5 +71,7 @@ double wl_scale(Wl *wl);
 
 void wl_copy(Wl *wl, const char *text);
 void wl_paste(Wl *wl);
+typedef void (*WlClipboardFunc)(void *data, const char *text);
+void wl_read_clipboard(Wl *wl, WlClipboardFunc done, void *data);
 // A token that lets a started program take the focus; NULL when there is none
 void wl_activation_token(Wl *wl, WlTokenFunc done, void *data);

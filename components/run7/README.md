@@ -41,9 +41,44 @@ AI key. File changes show a destination and a preview before you approve.
 
 `Ctrl+J` opens file operations. While a batch runs, the launcher shows its
 progress and Esc requests cancellation. The result lists outputs and failures.
-`Ctrl+R` retries failed items when a retry is available, `Ctrl+Z` opens the
-latest undo and `Ctrl+O` opens the last output. The saved workspace name can
-also be entered directly in search.
+Copy, move, batch rename and image jobs keep their progress across a Run7
+restart. `Ctrl+R` resumes the latest unfinished job from the operations panel.
+To select an older job, type `İşe devam et` followed by its ID from the panel.
+`Ctrl+Z` opens the latest undo and `Ctrl+O` opens the last output. To copy
+up to 512 matching files from a folder, use
+`Bu klasördeki *.txt dosyalarını ~/Belgeler klasörüne kopyala`.
+
+Opening Run7 over Explorer shows actions for the current selection. Images
+offer resize and WebP conversion, PDFs offer merging, and file batches can
+keep their own extensions with a rename pattern such as `tatil-001{ext}`.
+Opening over an unselected folder offers file creation and content search.
+
+`İçerikte ara garanti | ~/Downloads` searches text files, source code and
+PDFs with a text layer. Omit the folder to search the active Explorer folder
+or home. `Son 30 gündeki PDF’lerde “garanti” ara` filters by modification date.
+Each match shows an excerpt and a page or line number. Enter opens the page
+in Okular or the browser and opens text lines in Kate or KWrite when available.
+
+Clipboard commands read the current clipboard when invoked. Use
+`Panodaki JSON’u biçimlendir`, `Panodaki bağlantıyı temizle`,
+`Panodaki tabloyu CSV’ye dönüştür` or `Panoyu not olarak kaydet not.txt`.
+Table conversion accepts tab-separated cells copied from a spreadsheet.
+
+### Saved workflows
+
+Save a workflow once and search by its name. The following example finds
+recent PDFs in Downloads by filename or contents, makes date-numbered copies
+in a new monthly folder, combines them, and opens the result.
+
+```text
+İş akışı kaydet Faturaları hazırla | pdf 30 fatura | ~ | birleştir Faturalar.pdf | aç
+```
+
+Use `seçim` as the input to work on Explorer's selected files. Output options
+are `kopyala`, `birleştir DOSYA.pdf` and `zip DOSYA.zip`. The folder must
+exist. Run7 previews the source, dated copy names and output before publishing
+the new folder. `İş akışları` lists the saved names. Saving a recipe under the
+same name updates it.
 
 Resize needs ImageMagick, merging needs Poppler, and screen OCR uses Spectacle,
 Tesseract's Turkish and English data, and wl-clipboard. Win7Nux installs
@@ -59,7 +94,9 @@ host for the current user. For a standalone build, run `run7 --register-browser`
 The toolbar button shares the current page or only its selected text. Run7
 can summarize it locally with `Bu sekmeyi özetle`. **Share the open tabs**
 requests the optional tab permission. Search that snapshot with
-`Açık sekmelerde Win7Nux bul`. Shares expire after 30 minutes and are stored
+`Açık sekmelerde Win7Nux bul`. A shared tab also appears with apps and open KDE
+windows in normal search. Enter selects the existing tab. Install the current
+XPI to switch to tabs from Run7. Shares expire after 30 minutes and are stored
 in the user's runtime directory.
 
 `Eklentileri karşılaştır uBlock Origin, Privacy Badger` looks up the latest

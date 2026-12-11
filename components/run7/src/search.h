@@ -19,6 +19,9 @@ typedef enum
     KIND_WEB,
     KIND_RUNNER,
     KIND_ACTION,
+    KIND_INPUT,
+    KIND_TAB,
+    KIND_DOCUMENT,
 } Kind;
 
 typedef struct Runner Runner;
@@ -32,6 +35,7 @@ typedef struct
     Runner *runner;
     int score;               // within its category
     int category_relevance;  // KRunner's, for categories past programs and settings
+    int position;            // PDF page, or negative text line
 } Result;
 
 typedef struct Query Query;
@@ -40,6 +44,10 @@ typedef void (*QueryChanged)(Query *query, void *data);
 // The local results are there at once; changed tells of the runners' answers
 Query *query_new(const char *text, QueryChanged changed, void *data);
 Query *query_action(const char *title, const char *subtitle, const char *command);
+void query_add_action(Query *query, const char *title, const char *detail, const char *icon,
+    const char *command, bool input);
+void query_add_tab(Query *query, const char *title, const char *url, const char *target);
+void query_add_document(Query *query, const char *path, const char *snippet, int position);
 GPtrArray *query_results(Query *query);
 bool query_pending(Query *query);
 void query_free(Query *query);

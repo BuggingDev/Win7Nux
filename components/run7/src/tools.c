@@ -4,8 +4,11 @@
 
 #include "apps.h"
 #include "browser-share.h"
+#include "clipboard.h"
+#include "content.h"
 #include "file-history.h"
 #include "focus.h"
+#include "jobs.h"
 #include "json.h"
 #include "launch.h"
 #include "local.h"
@@ -83,6 +86,7 @@ struct Call
     Finished finished;
     GSubprocess *process;
     JsonObject *result;  // built over several steps
+    JsonObject *job;     // durable plan for local batches
     bool local;          // what it gives Gemini comes from this computer
     bool preview;
     bool offline;
@@ -115,6 +119,7 @@ static JsonObject *failure(const char *message)
 }
 
 static void remove_tree(const char *path);
+static bool regular_file(const char *path);
 
 static void call_free(Call *c)
 {
@@ -135,6 +140,7 @@ static void call_free(Call *c)
     json_object_unref(c->args);
     if (c->result)
         json_object_unref(c->result);
+    g_clear_pointer(&c->job, json_object_unref);
     g_free(c->text);
     g_free(c->folder);
     g_free(c->source);
@@ -882,6 +888,7 @@ static void create_files_worker(GTask *task, gpointer source, gpointer data, GCa
 }
 
 static void start_create(Call *c);
+static void review_workflow(Call *c);
 
 static void file_task_done(GObject *source, GAsyncResult *async, gpointer data)
 {
@@ -899,6 +906,16 @@ static void file_task_done(GObject *source, GAsyncResult *async, gpointer data)
     if (!result)
     {
         fail(c, error->message);
+        return;
+    }
+    JsonArray *workflow_paths = array_member(result, "workflow_paths");
+    if (workflow_paths)
+    {
+        c->paths = g_ptr_array_new_with_free_func(g_free);
+        for (guint i = 0; i < json_array_get_length(workflow_paths); ++i)
+            g_ptr_array_add(c->paths, g_strdup(string_at(workflow_paths, i, "")));
+        json_object_unref(result);
+        review_workflow(c);
         return;
     }
     if (c->preview && json_object_has_member(result, "available") &&
@@ -1024,6 +1041,49 @@ static void tool_create_files(Call *c)
     start_file_task(c, create_files_worker);
 }
 
+static void tool_clipboard_note(Call *c)
+{
+    const char *text = string_member(c->args, "clipboard", "");
+    if (!*text || strlen(text) > (1 << 20))
+    {
+        fail(c, "Copy text up to 1 MiB first.");
+        return;
+    }
+    g_free(c->text);
+    c->text = g_strdup(string_member(c->args, "name", T("Clipboard.txt")));
+    json_object_set_string_member(c->args, "contents", text);
+    tool_create_files(c);
+}
+
+static void clipboard_action(Call *c, const char *format)
+{
+    g_autoptr(GError) error = NULL;
+    g_autofree char *value = clipboard_transform(format, string_member(c->args, "clipboard", ""), &error);
+    if (!value)
+    {
+        fail(c, error->message);
+        return;
+    }
+    JsonObject *result = json_object_new();
+    json_object_set_string_member(result, "clipboard_result", value);
+    finish(c, result);
+}
+
+static void tool_clipboard_json(Call *c)
+{
+    clipboard_action(c, "json");
+}
+
+static void tool_clipboard_link(Call *c)
+{
+    clipboard_action(c, "link");
+}
+
+static void tool_clipboard_csv(Call *c)
+{
+    clipboard_action(c, "csv");
+}
+
 // --- Copying, moving and renaming files
 
 static char *resolved_entry(const char *input)
@@ -1075,12 +1135,25 @@ static bool copy_to_stage(const char *source, const char *destination, GCancella
     return file_command(argv, cancel, error);
 }
 
-static char *commit_transfer(const char *from, const char *folder, const char *name, bool make_copy, bool directory, GError **error)
+static char *commit_recorded(const char *from, const char *folder, const char *name, bool make_copy, bool directory,
+    JsonObject *job, guint slot, GError **error)
 {
     for (int n = 1; n <= (make_copy ? 1000 : 1); ++n)
     {
         g_autofree char *candidate = n == 1 ? g_strdup(name) : numbered(name, n, directory);
         g_autofree char *to = g_build_filename(folder, candidate, NULL);
+        if (job && exists(to))
+        {
+            if (make_copy)
+                continue;
+            g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_EXISTS, "The destination already exists.");
+            return NULL;
+        }
+        if (!job_checkpoint(job, slot, from, to))
+        {
+            g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED, "Could not checkpoint the file job.");
+            return NULL;
+        }
         if (renameat2(AT_FDCWD, from, AT_FDCWD, to, RENAME_NOREPLACE) == 0)
             return g_steal_pointer(&to);
         int err = errno;
@@ -1094,14 +1167,39 @@ static char *commit_transfer(const char *from, const char *folder, const char *n
     return NULL;
 }
 
+static char *commit_transfer(const char *from, const char *folder, const char *name, bool make_copy, bool directory, GError **error)
+{
+    return commit_recorded(from, folder, name, make_copy, directory, NULL, 0, error);
+}
+
+static bool prepare_job(Call *c, const char *operation)
+{
+    if (!c->offline)
+        return true;
+    if (!c->job)
+        c->job = job_plan(operation, c->folder, c->source, c->index, c->paths, c->targets, c->target);
+    if (c->job)
+    {
+        const char *old = job_old_stage(c->job);
+        if (old)
+            remove_tree(old);
+    }
+    return c->job != NULL;
+}
+
 static void transfer_worker(GTask *task, gpointer source, gpointer data, GCancellable *cancel)
 {
     Call *c = data;
     bool copy = strcmp(c->text, "copy") == 0;
+    if (!prepare_job(c, c->text))
+    {
+        g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_FAILED, "Could not save the file job.");
+        return;
+    }
     g_autofree char *payload = NULL;
     if (copy)
     {
-        if (!stage_files(c))
+        if (!stage_files(c) || !job_set_stage(c->job, c->temporary))
         {
             int error = errno;
             g_task_return_new_error(task, G_IO_ERROR, g_io_error_from_errno(error), "Could not prepare the destination: %s", g_strerror(error));
@@ -1115,15 +1213,22 @@ static void transfer_worker(GTask *task, gpointer source, gpointer data, GCancel
     g_autoptr(JsonObject) operation = file_history_begin(c->text, c->folder);
     guint done = 0, failed = 0;
     guint i = 0;
+    bool checkpoint_failed = false;
     g_atomic_int_set(&c->work_total, c->paths->len);
     for (; i < c->paths->len && !g_cancellable_is_cancelled(cancel); ++i)
     {
+        g_atomic_int_set(&c->work_done, i);
+        if (job_done(c->job, i))
+            continue;
         const char *path = g_ptr_array_index(c->paths, i);
-        g_autofree char *name = c->target ? g_strdup(c->target) : g_path_get_basename(path);
+        const char *target = c->targets ? g_ptr_array_index(c->targets, i) : path;
+        g_autofree char *name = c->target ? g_strdup(c->target) : g_path_get_basename(target);
         g_autofree char *to = NULL;
         g_autoptr(GError) error = NULL;
         struct stat st;
-        if (lstat(path, &st) < 0)
+        if (!job_source_matches(c->job, i))
+            g_set_error_literal(&error, G_IO_ERROR, G_IO_ERROR_WRONG_ETAG, "The source changed or disappeared.");
+        else if (lstat(path, &st) < 0)
         {
             int err = errno;
             g_set_error_literal(&error, G_IO_ERROR, g_io_error_from_errno(err), g_strerror(err));
@@ -1134,7 +1239,7 @@ static void transfer_worker(GTask *task, gpointer source, gpointer data, GCancel
         {
             if (g_cancellable_is_cancelled(cancel))
                 break;
-            to = commit_transfer(copy ? payload : path, c->folder, name, copy, S_ISDIR(st.st_mode), &error);
+            to = commit_recorded(copy ? payload : path, c->folder, name, copy, S_ISDIR(st.st_mode), c->job, i, &error);
         }
         if (to)
         {
@@ -1164,6 +1269,12 @@ static void transfer_worker(GTask *task, gpointer source, gpointer data, GCancel
             }
         }
         g_atomic_int_set(&c->work_done, i + 1);
+        if (!job_finish_item(c->job, i, to, error ? error->message : "The operation failed."))
+        {
+            checkpoint_failed = true;
+            ++i;
+            break;
+        }
     }
     JsonObject *result = json_object_new();
     json_object_set_string_member(result, "action", c->text);
@@ -1175,7 +1286,8 @@ static void transfer_worker(GTask *task, gpointer source, gpointer data, GCancel
     if (retry_paths)
     {
         for (; i < c->paths->len; ++i)
-            json_array_add_string_element(retry_paths, g_ptr_array_index(c->paths, i));
+            if (!job_done(c->job, i))
+                json_array_add_string_element(retry_paths, g_ptr_array_index(c->paths, i));
         if (json_array_get_length(retry_paths) > 0)
         {
             JsonObject *retry = json_object_new();
@@ -1190,6 +1302,9 @@ static void transfer_worker(GTask *task, gpointer source, gpointer data, GCancel
             json_array_unref(retry_paths);
     }
     file_history_save(operation, result);
+    job_report(c->job, result);
+    if (checkpoint_failed)
+        json_object_set_string_member(result, "error", "Could not checkpoint the file job.");
     g_task_return_pointer(task, result, (GDestroyNotify)json_object_unref);
 }
 
@@ -1235,6 +1350,44 @@ static bool select_files(Call *c, bool single, bool *vital)
     return true;
 }
 
+static bool select_matching(Call *c, const char *glob)
+{
+    const char *folder = base_folder();
+    g_autoptr(GDir) directory = g_dir_open(folder, 0, NULL);
+    if (!directory || !basename_ok(glob) || strlen(glob) > NAME_MAX)
+    {
+        fail(c, "Give a file pattern in the current folder, such as *.pdf.");
+        return false;
+    }
+    g_autofree char *normalized = fold(glob);
+    g_autoptr(GPatternSpec) pattern = g_pattern_spec_new(normalized);
+    c->paths = g_ptr_array_new_with_free_func(g_free);
+    const char *entry;
+    while ((entry = g_dir_read_name(directory)))
+    {
+        if (entry[0] == '.' || !g_utf8_validate(entry, -1, NULL))
+            continue;
+        g_autofree char *name = fold(entry);
+        if (!g_pattern_spec_match_string(pattern, name))
+            continue;
+        g_autofree char *path = g_build_filename(folder, entry, NULL);
+        if (!regular_file(path) || danger_secret_path(path))
+            continue;
+        if (c->paths->len == MAX_TRANSFER_ITEMS)
+        {
+            fail(c, "More than 512 files matched. Use a narrower pattern.");
+            return false;
+        }
+        g_ptr_array_add(c->paths, g_steal_pointer(&path));
+    }
+    if (!c->paths->len)
+    {
+        fail(c, "No files match that pattern in the current folder.");
+        return false;
+    }
+    return true;
+}
+
 static void tool_transfer_files(Call *c)
 {
     bool copy = strcmp(c->text, "copy") == 0, rename = strcmp(c->text, "rename") == 0;
@@ -1244,7 +1397,8 @@ static void tool_transfer_files(Call *c)
         return;
     }
     bool vital = false;
-    if (!select_files(c, rename, &vital))
+    const char *glob = c->offline && copy ? string_member(c->args, "glob", NULL) : NULL;
+    if (glob ? !select_matching(c, glob) : !select_files(c, rename, &vital))
         return;
     if (rename)
     {
@@ -1324,7 +1478,10 @@ static void start_undo(Call *c)
 static void tool_file_history(Call *c)
 {
     c->local = true;
-    finish(c, file_history_list());
+    JsonObject *history = file_history_list();
+    if (c->offline)
+        json_object_set_array_member(history, "jobs", job_list());
+    finish(c, history);
 }
 
 static void tool_undo_files(Call *c)
@@ -1347,27 +1504,31 @@ static void tool_undo_files(Call *c)
 typedef struct
 {
     char *path;
+    char *snippet;
     gint64 size;
-    bool directory;
+    guint position;
+    bool directory, pdf;
 } FileHit;
 
 typedef struct
 {
     const char *query;
     GPatternSpec *pattern;
+    GRegex *content;
     GCancellable *cancel;
     GPtrArray *hits;
     dev_t device;
     gint64 until;
     gint64 newer_than;
     guint max_depth, visited, matches, unreadable;
-    bool hidden, largest, truncated;
+    bool hidden, largest, truncated, pdf_only, match_filename;
 } FileScan;
 
 static void file_hit_free(gpointer data)
 {
     FileHit *hit = data;
     g_free(hit->path);
+    g_free(hit->snippet);
     g_free(hit);
 }
 
@@ -1381,7 +1542,8 @@ static int largest_first(gconstpointer a, gconstpointer b)
 
 static bool file_scan_done(FileScan *scan)
 {
-    if (scan->visited >= FILE_SCAN_LIMIT || now_ms() >= scan->until)
+    if (scan->visited >= FILE_SCAN_LIMIT || now_ms() >= scan->until ||
+        (scan->content && scan->hits->len >= FILE_SEARCH_LIMIT))
         scan->truncated = true;
     return scan->truncated || g_cancellable_is_cancelled(scan->cancel);
 }
@@ -1389,7 +1551,7 @@ static bool file_scan_done(FileScan *scan)
 static void add_file_hit(FileScan *scan, int directory_fd, const char *path, const char *name, const struct stat *st)
 {
     bool directory = S_ISDIR(st->st_mode);
-    if ((scan->largest && directory) || !g_utf8_validate(path, -1, NULL))
+    if (((scan->largest || scan->content) && directory) || !g_utf8_validate(path, -1, NULL))
         return;
     if (*scan->query)
     {
@@ -1404,11 +1566,26 @@ static void add_file_hit(FileScan *scan, int directory_fd, const char *path, con
             return;
         struct statx created;
         gint64 date = st->st_mtim.tv_sec;
-        if (statx(directory_fd, name, AT_SYMLINK_NOFOLLOW, STATX_BTIME, &created) == 0 &&
+        if (!scan->content && statx(directory_fd, name, AT_SYMLINK_NOFOLLOW, STATX_BTIME, &created) == 0 &&
             (created.stx_mask & STATX_BTIME))
             date = created.stx_btime.tv_sec;
         if (date < scan->newer_than)
             return;
+    }
+    g_autofree char *snippet = NULL;
+    bool pdf = false;
+    guint position = 0;
+    if (scan->content)
+    {
+        pdf = content_is_pdf(name);
+        if (scan->pdf_only && !pdf)
+            return;
+        if (!scan->match_filename || !g_regex_match(scan->content, name, 0, NULL))
+        {
+            snippet = content_find(directory_fd, name, scan->content, pdf, scan->until, scan->cancel, &position);
+            if (!snippet)
+                return;
+        }
     }
     scan->matches++;
     gint64 size = directory ? 0 : st->st_size;
@@ -1422,7 +1599,8 @@ static void add_file_hit(FileScan *scan, int directory_fd, const char *path, con
         g_ptr_array_remove_index(scan->hits, scan->hits->len - 1);
     }
     FileHit *hit = g_new(FileHit, 1);
-    *hit = (FileHit){ g_strdup(path), size, directory };
+    *hit = (FileHit){ .path = g_strdup(path), .snippet = g_steal_pointer(&snippet), .size = size,
+        .position = position, .directory = directory, .pdf = pdf };
     g_ptr_array_add(scan->hits, hit);
     if (scan->largest)
         g_ptr_array_sort(scan->hits, largest_first);
@@ -1471,6 +1649,14 @@ static bool scan_folder(FileScan *scan, const char *path, guint depth)
     return true;
 }
 
+static gint64 search_since(JsonObject *args)
+{
+    JsonNode *days = json_object_get_member(args, "days");
+    if (!days || !JSON_NODE_HOLDS_VALUE(days) || json_node_get_value_type(days) != G_TYPE_INT64)
+        return 0;
+    return g_get_real_time() / G_USEC_PER_SEC - CLAMP(json_node_get_int(days), 1, 365) * 86400;
+}
+
 static void find_files_worker(GTask *task, gpointer source, gpointer data, GCancellable *cancel)
 {
     const Call *c = data;
@@ -1480,21 +1666,16 @@ static void find_files_worker(GTask *task, gpointer source, gpointer data, GCanc
         g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_NOT_DIRECTORY, "The search folder is unavailable.");
         return;
     }
-    g_autofree char *query = fold(c->text);
+    bool contents = g_str_equal(c->source, "contents");
+    g_autofree char *query = contents ? g_strdup("") : fold(c->text);
+    g_autoptr(GRegex) content = contents ? content_pattern(c->text) : NULL;
     GPatternSpec *pattern = strpbrk(query, "*?") ? g_pattern_spec_new(query) : NULL;
     g_autoptr(GPtrArray) hits = g_ptr_array_new_with_free_func(file_hit_free);
-    gint64 since = 0;
-    JsonNode *days = json_object_get_member(c->args, "days");
-    if (days && JSON_NODE_HOLDS_VALUE(days) && json_node_get_value_type(days) == G_TYPE_INT64)
-    {
-        gint64 count = CLAMP(json_node_get_int(days), 1, 365);
-        since = g_get_real_time() / G_USEC_PER_SEC - count * 86400;
-    }
     FileScan scan = {
-        .query = query, .pattern = pattern, .cancel = cancel, .hits = hits, .device = st.st_dev,
+        .query = query, .pattern = pattern, .content = content, .cancel = cancel, .hits = hits, .device = st.st_dev,
         .until = now_ms() + FILE_SCAN_TIME_MS, .max_depth = c->index,
         .hidden = bool_member(c->args, "hidden", false), .largest = strcmp(c->source, "largest") == 0,
-        .newer_than = since,
+        .newer_than = search_since(c->args), .pdf_only = bool_member(c->args, "pdf_only", false),
     };
     bool opened = scan_folder(&scan, c->folder, 1);
     if (pattern)
@@ -1514,6 +1695,12 @@ static void find_files_worker(GTask *task, gpointer source, gpointer data, GCanc
         json_object_set_string_member(entry, "kind", hit->directory ? "folder" : "file");
         if (!hit->directory)
             json_object_set_int_member(entry, "bytes", hit->size);
+        if (hit->snippet)
+        {
+            json_object_set_string_member(entry, "snippet", hit->snippet);
+            json_object_set_boolean_member(entry, "pdf", hit->pdf);
+            json_object_set_int_member(entry, "position", hit->position);
+        }
         json_array_add_object_element(entries, entry);
     }
     JsonObject *result = json_object_new();
@@ -1522,20 +1709,14 @@ static void find_files_worker(GTask *task, gpointer source, gpointer data, GCanc
     json_object_set_int_member(result, "matches", scan.matches);
     json_object_set_int_member(result, "unreadable_folders", scan.unreadable);
     json_object_set_boolean_member(result, "scan_limited", scan.truncated);
-    json_object_set_array_member(result, "results", entries);
+    json_object_set_array_member(result, contents ? "documents" : "results", entries);
+    if (g_cancellable_is_cancelled(cancel))
+        json_object_set_string_member(result, "error", "Cancelled");
     g_task_return_pointer(task, result, (GDestroyNotify)json_object_unref);
 }
 
-static void tool_find_files(Call *c)
+static void plan_file_search(Call *c, const char *mode, const char *folder)
 {
-    g_free(c->text);
-    c->text = g_strstrip(g_strdup(string_member(c->args, "query", "")));
-    const char *mode = string_member(c->args, "mode", "name");
-    if ((strcmp(mode, "name") != 0 && strcmp(mode, "largest") != 0) || (strcmp(mode, "name") == 0 && !*c->text))
-    {
-        fail(c, "Use name mode with a search query, or largest mode to list large files.");
-        return;
-    }
     double depth = 6;
     JsonNode *n = json_object_get_member(c->args, "depth");
     if (n)
@@ -1548,7 +1729,7 @@ static void tool_find_files(Call *c)
         fail(c, "Depth must be a whole number between 1 and 16.");
         return;
     }
-    g_autofree char *expanded = expand(string_member(c->args, "folder", ""));
+    g_autofree char *expanded = expand(folder);
     c->folder = canonical(expanded);
     if (!c->folder || danger_secret_path(c->folder))
     {
@@ -1558,6 +1739,36 @@ static void tool_find_files(Call *c)
     c->source = g_strdup(mode);
     c->index = (guint)depth;
     start_file_task(c, find_files_worker);
+}
+
+static void tool_find_files(Call *c)
+{
+    g_free(c->text);
+    c->text = g_strstrip(g_strdup(string_member(c->args, "query", "")));
+    const char *mode = string_member(c->args, "mode", "name");
+    if ((strcmp(mode, "name") != 0 && strcmp(mode, "largest") != 0) || (strcmp(mode, "name") == 0 && !*c->text))
+    {
+        fail(c, "Use name mode with a search query, or largest mode to list large files.");
+        return;
+    }
+    plan_file_search(c, mode, string_member(c->args, "folder", ""));
+}
+
+static void tool_find_content(Call *c)
+{
+    if (strlen(c->text) > 256)
+    {
+        fail(c, "Use a search phrase up to 256 bytes.");
+        return;
+    }
+    const char *folder = string_member(c->args, "folder", "");
+    if (!*folder && !focus_folder() && json_object_has_member(c->args, "days"))
+    {
+        folder = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD);
+        if (!folder)
+            folder = "~/Downloads";
+    }
+    plan_file_search(c, "contents", folder);
 }
 
 // --- Compressing an Explorer selection
@@ -1691,7 +1902,7 @@ static char *batch_name(const char *pattern, guint index)
     return g_strdup_printf("%.*s%0*u%s", (int)(mark - pattern), pattern, (int)(end - mark), first + index, end);
 }
 
-static const char *image_suffix(const char *path)
+const char *tools_image_suffix(const char *path)
 {
     const char *dot = strrchr(path, '.');
     const char *extensions[] = {".jpg", ".jpeg", ".png", ".webp", ".avif", ".heic", ".tif", ".tiff", NULL};
@@ -1701,12 +1912,13 @@ static const char *image_suffix(const char *path)
     return NULL;
 }
 
-static char *resize_one(Call *c, const char *path, const char *target, GCancellable *cancel, GError **error)
+static char *image_one(Call *c, guint slot, const char *path, const char *target, GCancellable *cancel, GError **error)
 {
-    g_autofree char *input_name = g_strconcat("input", image_suffix(path), NULL);
+    g_autofree char *input_name = g_strconcat("input", tools_image_suffix(path), NULL);
     g_autofree char *input = g_build_filename(c->temporary, input_name, NULL);
     g_autofree char *first_frame = g_strconcat(input, "[0]", NULL);
-    g_autofree char *output = g_build_filename(c->temporary, "resized.png", NULL);
+    g_autofree char *output_name = g_strdup_printf("output.%s", c->source ? c->source : "png");
+    g_autofree char *output = g_build_filename(c->temporary, output_name, NULL);
     g_autofree char *geometry = g_strdup_printf("%ux>", c->index);
     struct stat st;
     if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > 128 * 1024 * 1024)
@@ -1724,12 +1936,13 @@ static char *resize_one(Call *c, const char *path, const char *target, GCancella
         return NULL;
     }
     const char *arguments[] = {"magick", "-limit", "memory", "192MiB", "-limit", "map", "256MiB",
-        "-limit", "disk", "512MiB", "-limit", "time", "45", first_frame, "-auto-orient", "-resize", geometry, output, NULL};
+        "-limit", "disk", "512MiB", "-limit", "time", "45", first_frame, "-auto-orient",
+        c->index ? "-resize" : output, c->index ? geometry : NULL, c->index ? output : NULL, NULL};
     unlink(output);
     if (!file_command(arguments, cancel, error) || g_cancellable_set_error_if_cancelled(cancel, error))
         return NULL;
     g_autofree char *name = g_path_get_basename(target);
-    return commit_transfer(output, c->folder, name, true, false, error);
+    return commit_recorded(output, c->folder, name, true, false, c->job, slot, error);
 }
 
 static void remember_output(JsonObject *history, const char *path, const char *original)
@@ -1785,41 +1998,61 @@ static void merge_worker(GTask *task, gpointer source, gpointer data, GCancellab
 static void batch_worker(GTask *task, gpointer source, gpointer data, GCancellable *cancel)
 {
     Call *c = data;
-    const bool resize = c->index > 0;
-    if (resize && !stage_files(c))
+    const bool image = c->index > 0 || c->source;
+    const char *operation_name = c->source ? "convert" : image ? "resize" : "batch rename";
+    if (!prepare_job(c, operation_name))
+    {
+        g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_FAILED, "Could not save the file job.");
+        return;
+    }
+    if (image && (!stage_files(c) || !job_set_stage(c->job, c->temporary)))
     {
         g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_FAILED, "Could not prepare the destination.");
         return;
     }
-    g_autoptr(JsonObject) operation = file_history_begin(resize ? "resize" : "batch rename", c->folder);
+    g_autoptr(JsonObject) operation = file_history_begin(operation_name, c->folder);
     JsonArray *outputs = json_array_new(), *failures = json_array_new();
     g_autoptr(JsonArray) retry_paths = json_array_new();
     g_autoptr(JsonArray) retry_targets = json_array_new();
     guint done = 0, failed = 0;
+    bool checkpoint_failed = false;
     g_atomic_int_set(&c->work_total, c->paths->len);
     for (guint i = 0; i < c->paths->len; ++i)
     {
+        g_atomic_int_set(&c->work_done, i);
+        if (job_done(c->job, i))
+            continue;
+        if (c->job && g_cancellable_is_cancelled(cancel))
+            break;  // the remaining entries are still ready to resume
         const char *path = g_ptr_array_index(c->paths, i);
         const char *target = g_ptr_array_index(c->targets, i);
         g_autofree char *made = NULL;
         g_autoptr(GError) error = NULL;
-        if (!g_cancellable_is_cancelled(cancel))
+        if (!job_source_matches(c->job, i))
+            g_set_error_literal(&error, G_IO_ERROR, G_IO_ERROR_WRONG_ETAG, "The source changed or disappeared.");
+        else if (!g_cancellable_is_cancelled(cancel))
         {
-            if (resize)
-                made = resize_one(c, path, target, cancel, &error);
-            else if (g_str_equal(path, target) || renameat2(AT_FDCWD, path, AT_FDCWD, target, RENAME_NOREPLACE) == 0)
+            if (image)
+                made = image_one(c, i, path, target, cancel, &error);
+            else if (g_str_equal(path, target))
                 made = g_strdup(target);
+            else
+            {
+                g_autofree char *name = g_path_get_basename(target);
+                made = commit_recorded(path, c->folder, name, false, false, c->job, i, &error);
+            }
         }
+        const char *message = g_cancellable_is_cancelled(cancel) ? "Cancelled" :
+            error ? error->message : "The operation failed.";
         if (made)
         {
-            if (resize || !g_str_equal(path, made))
-                remember_output(operation, made, resize ? NULL : path);
+            if (image || !g_str_equal(path, made))
+                remember_output(operation, made, image ? NULL : path);
             if (++done <= SHOWN_FILES)
                 json_array_add_string_element(outputs, made);
         }
         else
         {
-            const char *message = g_cancellable_is_cancelled(cancel) ? "Cancelled" : error ? error->message : g_strerror(errno);
             if (++failed <= SHOWN_FILES)
             {
                 JsonObject *item = json_object_new();
@@ -1831,6 +2064,11 @@ static void batch_worker(GTask *task, gpointer source, gpointer data, GCancellab
             json_array_add_string_element(retry_targets, target);
         }
         g_atomic_int_set(&c->work_done, i + 1);
+        if (!job_finish_item(c->job, i, made, message))
+        {
+            checkpoint_failed = true;
+            break;
+        }
     }
     JsonObject *result = batch_result(c);
     json_object_set_int_member(result, "completed", done);
@@ -1844,9 +2082,14 @@ static void batch_worker(GTask *task, gpointer source, gpointer data, GCancellab
         json_object_set_array_member(retry, "targets", json_array_ref(retry_targets));
         json_object_set_string_member(retry, "pattern", c->text);
         json_object_set_int_member(retry, "width", c->index);
+        if (c->source)
+            json_object_set_string_member(retry, "format", c->source);
         json_object_set_object_member(result, "retry", retry);
     }
     file_history_save(operation, result);
+    job_report(c->job, result);
+    if (checkpoint_failed)
+        json_object_set_string_member(result, "error", "Could not checkpoint the file job.");
     g_task_return_pointer(task, result, (GDestroyNotify)json_object_unref);
 }
 
@@ -1860,7 +2103,7 @@ static void start_merge(Call *c)
     start_file_task(c, merge_worker);
 }
 
-static void plan_batch(Call *c, bool resize)
+static void plan_batch(Call *c, bool image)
 {
     bool vital = false;
     if (!select_files(c, false, &vital))
@@ -1875,9 +2118,9 @@ static void plan_batch(Call *c, bool resize)
     {
         const char *path = g_ptr_array_index(c->paths, i);
         g_autofree char *parent = g_path_get_dirname(path);
-        if (!g_str_equal(parent, c->folder) || !regular_file(path) || (resize && !image_suffix(path)))
+        if (!g_str_equal(parent, c->folder) || !regular_file(path) || (image && !tools_image_suffix(path)))
         {
-            fail(c, resize ? "Select supported images from one folder." : "Select regular files from one folder.");
+            fail(c, image ? "Select supported images from one folder." : "Select regular files from one folder.");
             return;
         }
         g_autofree char *name = g_path_get_basename(path);
@@ -1889,13 +2132,20 @@ static void plan_batch(Call *c, bool resize)
             if (g_str_equal(directory, parent))
                 next = g_path_get_basename(target);
         }
-        else if (resize)
+        else if (image)
         {
             char *dot = strrchr(name, '.');
-            next = g_strdup_printf("%.*s-%upx.png", (int)(dot - name), name, c->index);
+            next = c->source ? g_strdup_printf("%.*s.%s", (int)(dot - name), name, c->source) :
+                g_strdup_printf("%.*s-%upx.png", (int)(dot - name), name, c->index);
         }
         else
-            next = batch_name(c->text, i);
+        {
+            bool keep_extension = g_str_has_suffix(c->text, "{ext}");
+            g_autofree char *pattern = keep_extension ? g_strndup(c->text, strlen(c->text) - strlen("{ext}")) : g_strdup(c->text);
+            g_autofree char *numbered = batch_name(pattern, i);
+            const char *dot = strrchr(name, '.');
+            next = numbered && keep_extension && dot && dot != name ? g_strconcat(numbered, dot, NULL) : g_steal_pointer(&numbered);
+        }
         if (!basename_ok(next) || strlen(next) > NAME_MAX)
         {
             fail(c, "Use a file-name pattern such as holiday-###.jpg or holiday-001.jpg.");
@@ -1906,11 +2156,14 @@ static void plan_batch(Call *c, bool resize)
         {
             g_autofree char *shown = danger_display_path(name);
             g_autofree char *changed = danger_display_path(next);
-            g_string_append_printf(detail, "%s → %s\n", shown, changed);
+            const char *target = g_ptr_array_index(c->targets, i);
+            g_string_append_printf(detail, "%s → %s%s\n", shown, changed,
+                !image && !g_str_equal(path, target) && exists(target) ? T(" (already exists)") : "");
         }
     }
-    g_autofree char *title = g_strdup_printf(resize ? T("Resize %u images?") : T("Rename %u files?"), c->paths->len);
-    ask(c, vital && !resize ? DANGER_SEVERE : DANGER_NONE, title, NULL, detail->str, start_batch);
+    g_autofree char *title = g_strdup_printf(c->source ? T("Convert %u images?") :
+        image ? T("Resize %u images?") : T("Rename %u files?"), c->paths->len);
+    ask(c, vital && !image ? DANGER_SEVERE : DANGER_NONE, title, NULL, detail->str, start_batch);
 }
 
 static void tool_batch_rename(Call *c)
@@ -1936,6 +2189,88 @@ static void tool_resize_images(Call *c)
     }
     c->index = (guint)requested;
     plan_batch(c, true);
+}
+
+static void tool_convert_images(Call *c)
+{
+    g_autofree char *format = g_ascii_strdown(c->text, -1);
+    if (!(g_str_equal(format, "png") || g_str_equal(format, "jpg") ||
+        g_str_equal(format, "jpeg") || g_str_equal(format, "webp")))
+    {
+        fail(c, "Choose PNG, JPEG or WebP.");
+        return;
+    }
+    g_autofree char *magick = g_find_program_in_path("magick");
+    if (!magick)
+    {
+        fail(c, "Install ImageMagick to convert images.");
+        return;
+    }
+    c->source = g_steal_pointer(&format);
+    plan_batch(c, true);
+}
+
+static void tool_resume_job(Call *c)
+{
+    c->job = job_lookup(string_member(c->args, "job_id", ""));
+    if (!c->job)
+    {
+        fail(c, "There is no unfinished file job.");
+        return;
+    }
+    const char *operation = string_member(c->job, "action", "");
+    bool transfer = g_str_equal(operation, "copy") || g_str_equal(operation, "move") || g_str_equal(operation, "rename");
+    const char *format = string_member(c->job, "format", "");
+    gint64 width = int_member(c->job, "width", 0);
+    if (g_str_equal(operation, "resize") && width >= 16 && width <= 8192)
+        c->index = (guint)width;
+    else if (g_str_equal(operation, "convert") && (g_str_equal(format, "png") || g_str_equal(format, "webp") ||
+        g_str_equal(format, "jpeg") || g_str_equal(format, "jpg")))
+        c->source = g_strdup(format);
+    else if (!transfer && !g_str_equal(operation, "batch rename"))
+    {
+        fail(c, "This file job could not be read.");
+        return;
+    }
+    g_free(c->text);
+    c->text = g_strdup(operation);
+    c->folder = g_strdup(string_member(c->job, "folder", ""));
+    g_autofree char *verified = canonical(c->folder);
+    if (!verified || !g_str_equal(verified, c->folder) || !g_file_test(verified, G_FILE_TEST_IS_DIR))
+    {
+        fail(c, "The job destination is unavailable.");
+        return;
+    }
+    c->paths = g_ptr_array_new_with_free_func(g_free);
+    c->targets = g_ptr_array_new_with_free_func(g_free);
+    JsonArray *items = array_member(c->job, "items");
+    g_autoptr(GString) detail = g_string_new(c->folder);
+    guint remaining = 0;
+    bool vital = false;
+    for (guint i = 0; i < json_array_get_length(items); ++i)
+    {
+        JsonObject *item = object_at(items, i);
+        const char *path = string_member(object_member(item, "source"), "path", "");
+        g_ptr_array_add(c->paths, g_strdup(path));
+        g_ptr_array_add(c->targets, g_strdup(string_member(item, "target", "")));
+        if (job_done(c->job, i))
+            continue;
+        if (++remaining <= SHOWN_FILES)
+        {
+            const char *error = string_member(item, "error", "");
+            g_autofree char *shown = danger_display_path(path);
+            g_string_append_printf(detail, "\n%s%s%s", shown, *error ? " — " : "", T(error));
+        }
+        if (!g_str_equal(operation, "copy") && !c->source && !c->index)
+            vital |= danger_vital_path(path);
+    }
+    if (!remaining)
+    {
+        fail(c, "There is no unfinished file job.");
+        return;
+    }
+    g_autofree char *title = g_strdup_printf(T("Continue the remaining %u items?"), remaining);
+    ask(c, vital ? DANGER_SEVERE : DANGER_NONE, title, NULL, detail->str, transfer ? start_transfer : start_batch);
 }
 
 static void tool_merge_pdfs(Call *c)
@@ -2183,6 +2518,331 @@ static void tool_workspace_open(Call *c)
     json_object_set_boolean_member(result, "terminal_opened", terminal_opened);
     json_object_set_int_member(result, "tabs_opened", tabs);
     finish(c, result);
+}
+
+// --- Saved workflows
+
+static char *read_workflow(Call *c, const char *definition)
+{
+    g_auto(GStrv) parts = g_strsplit(definition, "|", 6);
+    guint length = g_strv_length(parts);
+    if (length < 4 || length > 5)
+        return NULL;
+    for (guint i = 0; i < length; ++i)
+        g_strstrip(parts[i]);
+    if (!workspace_name_ok(parts[0]) || !*parts[2])
+        return NULL;
+    g_autofree char *input = g_utf8_casefold(parts[1], -1);
+    if (g_str_has_prefix(input, "pdf "))
+    {
+        char *end = NULL;
+        gint64 days = g_ascii_strtoll(parts[1] + 4, &end, 10);
+        if (days < 1 || days > 365 || !g_ascii_isspace(*end))
+            return NULL;
+        g_autofree char *query = g_strstrip(g_strdup(end));
+        if (!*query || strlen(query) > 256)
+            return NULL;
+        json_object_set_string_member(c->args, "keyword", query);
+        json_object_set_int_member(c->args, "days", days);
+    }
+    else if (!g_str_equal(input, "selection") && !g_str_equal(input, "seçim"))
+        return NULL;
+
+    g_auto(GStrv) words = g_strsplit_set(parts[3], " \t", 2);
+    g_autofree char *action = g_utf8_casefold(words[0], -1);
+    const char *output = words[1] ? g_strstrip(words[1]) : "";
+    const char *format = g_str_equal(action, "zip") ? "zip" :
+        g_str_equal(action, "merge") || g_str_equal(action, "birleştir") ? "merge" :
+        g_str_equal(action, "copy") || g_str_equal(action, "kopyala") ? "copy" : NULL;
+    if (!format)
+        return NULL;
+    if (!g_str_equal(format, "copy"))
+    {
+        const char *extension = g_str_equal(format, "zip") ? ".zip" : ".pdf";
+        if (!basename_ok(output) || strlen(output) > NAME_MAX - strlen(extension))
+            return NULL;
+        g_autofree char *lower = g_ascii_strdown(output, -1);
+        g_autofree char *name = g_str_has_suffix(lower, extension) ? g_strdup(output) : g_strconcat(output, extension, NULL);
+        json_object_set_string_member(c->args, "workflow_output", name);
+    }
+    else if (*output)
+        return NULL;
+
+    if (length == 5)
+    {
+        g_autofree char *last = g_utf8_casefold(parts[4], -1);
+        if (!g_str_equal(last, "open") && !g_str_equal(last, "aç"))
+            return NULL;
+        json_object_set_boolean_member(c->args, "open_result", true);
+    }
+    g_autofree char *expanded = expand(parts[2]);
+    c->folder = canonical(expanded);
+    if (!c->folder || !g_file_test(c->folder, G_FILE_TEST_IS_DIR) ||
+        danger_secret_path(c->folder) || strpbrk(c->folder, "|\r\n"))
+        return NULL;
+    c->label = g_strdup(parts[0]);
+    c->source = g_strdup(format);
+    return g_strdup_printf("%s | %s | %s | %s%s", c->label, parts[1], c->folder, parts[3], length == 5 ? " | open" : "");
+}
+
+static const char WorkflowFormat[] =
+    "Use name | selection or pdf DAYS WORDS | existing folder | copy, merge FILE or zip FILE | optional open.";
+
+static void tool_workflow_save(Call *c)
+{
+    g_autofree char *definition = read_workflow(c, c->text);
+    if (!definition)
+    {
+        fail(c, WorkflowFormat);
+        return;
+    }
+    g_autofree char *existing = local_workflow_match(c->label);
+    g_autofree char *group = g_strconcat("Workflow ", existing ? existing : c->label, NULL);
+    settings_set(group, "Definition", definition);
+    g_autofree char *saved = settings_get(group, "Definition");
+    if (g_strcmp0(saved, definition) != 0)
+    {
+        fail(c, "The workflow could not be saved.");
+        return;
+    }
+    JsonObject *result = json_object_new();
+    json_object_set_string_member(result, "workflow", c->label);
+    json_object_set_string_member(result, "folder", c->folder);
+    json_object_set_boolean_member(result, "workflow_saved", true);
+    finish(c, result);
+}
+
+static void tool_workflow_list(Call *c)
+{
+    g_auto(GStrv) groups = settings_groups();
+    JsonArray *names = json_array_new();
+    for (guint i = 0; groups && groups[i]; ++i)
+        if (g_str_has_prefix(groups[i], "Workflow "))
+            json_array_add_string_element(names, groups[i] + strlen("Workflow "));
+    JsonObject *result = json_object_new();
+    json_object_set_array_member(result, "workflows", names);
+    finish(c, result);
+}
+
+static void workflow_scan(GTask *task, gpointer source, gpointer data, GCancellable *cancel)
+{
+    Call *c = data;
+    const char *downloads = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD);
+    g_autofree char *expanded = expand(downloads ? downloads : "~/Downloads");
+    g_autofree char *folder = canonical(expanded);
+    struct stat st;
+    if (!folder || danger_secret_path(folder) || stat(folder, &st) < 0 || !S_ISDIR(st.st_mode))
+    {
+        g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_NOT_DIRECTORY, "The Downloads folder is unavailable.");
+        return;
+    }
+    g_autoptr(GPtrArray) hits = g_ptr_array_new_with_free_func(file_hit_free);
+    g_autoptr(GRegex) keyword = content_pattern(string_member(c->args, "keyword", ""));
+    FileScan scan = {
+        .query = "", .content = keyword, .cancel = cancel, .hits = hits, .device = st.st_dev,
+        .until = now_ms() + FILE_SCAN_TIME_MS, .max_depth = 6, .newer_than = search_since(c->args),
+        .pdf_only = true, .match_filename = true,
+    };
+    if (!scan_folder(&scan, folder, 1) || g_cancellable_is_cancelled(cancel))
+    {
+        g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_FAILED,
+            "%s", g_cancellable_is_cancelled(cancel) ? "Cancelled" : "The Downloads folder cannot be read.");
+        return;
+    }
+    JsonArray *paths = json_array_new();
+    for (guint i = 0; i < hits->len; ++i)
+        json_array_add_string_element(paths, ((FileHit *)g_ptr_array_index(hits, i))->path);
+    JsonObject *result = json_object_new();
+    json_object_set_array_member(result, "workflow_paths", paths);
+    if (scan.truncated)
+        json_object_set_boolean_member(c->args, "scan_limited", true);
+    g_task_return_pointer(task, result, (GDestroyNotify)json_object_unref);
+}
+
+static gint workflow_by_date(gconstpointer a, gconstpointer b)
+{
+    const char *left = *(const char *const *)a, *right = *(const char *const *)b;
+    struct stat x = {0}, y = {0};
+    lstat(left, &x);
+    lstat(right, &y);
+    if (x.st_mtime != y.st_mtime)
+        return x.st_mtime < y.st_mtime ? -1 : 1;
+    return g_strcmp0(left, right);
+}
+
+static void workflow_worker(GTask *task, gpointer source, gpointer data, GCancellable *cancel)
+{
+    Call *c = data;
+    g_autoptr(GError) error = NULL;
+    if (!stage_files(c))
+    {
+        g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_FAILED, "Could not prepare the destination.");
+        return;
+    }
+    g_autoptr(GPtrArray) copies = g_ptr_array_new_with_free_func(g_free);
+    g_atomic_int_set(&c->work_total, c->paths->len + 1);
+    for (guint i = 0; i < c->paths->len; ++i)
+    {
+        const char *path = g_ptr_array_index(c->paths, i);
+        char *copy = g_build_filename(c->temporary, g_ptr_array_index(c->targets, i), NULL);
+        g_ptr_array_add(copies, copy);
+        if (!regular_file(path) || g_cancellable_set_error_if_cancelled(cancel, &error) ||
+            !copy_to_stage(path, copy, cancel, &error) || !regular_file(copy))
+        {
+            if (error)
+                g_task_return_error(task, g_steal_pointer(&error));
+            else
+                g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_FAILED, "A workflow source changed or disappeared.");
+            return;
+        }
+        g_atomic_int_set(&c->work_done, i + 1);
+    }
+    const char *output_name = string_member(c->args, "workflow_output", NULL);
+    if (output_name)
+    {
+        g_autofree char *output = g_build_filename(c->temporary, output_name, NULL);
+        g_autoptr(GPtrArray) argv = g_ptr_array_new();
+        bool merge = g_str_equal(c->source, "merge");
+        g_ptr_array_add(argv, (gpointer)(merge ? "pdfunite" : "bsdtar"));
+        if (!merge)
+        {
+            g_ptr_array_add(argv, (gpointer)"-a");
+            g_ptr_array_add(argv, (gpointer)"-cf");
+            g_ptr_array_add(argv, output);
+            g_ptr_array_add(argv, (gpointer)"-C");
+            g_ptr_array_add(argv, c->temporary);
+        }
+        for (guint i = 0; i < copies->len; ++i)
+            g_ptr_array_add(argv, g_ptr_array_index(merge ? copies : c->targets, i));
+        if (merge)
+            g_ptr_array_add(argv, output);
+        g_ptr_array_add(argv, NULL);
+        if (!file_command((const char *const *)argv->pdata, cancel, &error))
+        {
+            g_task_return_error(task, g_steal_pointer(&error));
+            return;
+        }
+    }
+    if (g_cancellable_set_error_if_cancelled(cancel, &error))
+    {
+        g_task_return_error(task, g_steal_pointer(&error));
+        return;
+    }
+    if (renameat2(AT_FDCWD, c->temporary, AT_FDCWD, c->target, RENAME_NOREPLACE) < 0)
+    {
+        g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_FAILED, "The workflow output folder could not be published.");
+        return;
+    }
+    g_clear_pointer(&c->temporary, g_free);
+    g_atomic_int_set(&c->work_done, c->paths->len + 1);
+    g_autoptr(JsonObject) operation = file_history_begin("workflow", c->target);
+    for (guint i = 0; i < c->targets->len; ++i)
+    {
+        g_autofree char *path = g_build_filename(c->target, g_ptr_array_index(c->targets, i), NULL);
+        remember_output(operation, path, NULL);
+    }
+    g_autofree char *output = output_name ? g_build_filename(c->target, output_name, NULL) : g_strdup(c->target);
+    if (output_name)
+        remember_output(operation, output, NULL);
+    JsonObject *result = json_object_new();
+    json_object_set_string_member(result, "workflow", c->label);
+    json_object_set_string_member(result, "folder", c->target);
+    json_object_set_string_member(result, "output", output);
+    json_object_set_int_member(result, "completed", c->paths->len);
+    json_object_set_boolean_member(result, "open_result", bool_member(c->args, "open_result", false));
+    file_history_save(operation, result);
+    g_task_return_pointer(task, result, (GDestroyNotify)json_object_unref);
+}
+
+static void start_workflow(Call *c)
+{
+    start_file_task(c, workflow_worker);
+}
+
+static void review_workflow(Call *c)
+{
+    if (!c->paths->len)
+    {
+        fail(c, bool_member(c->args, "scan_limited", false) ?
+            "Search limit reached. Try a smaller folder." : "No files match this workflow.");
+        return;
+    }
+    g_autoptr(GDateTime) now = g_date_time_new_now_local();
+    g_autofree char *month = g_date_time_format(now, "%Y-%m");
+    for (guint n = 1; n <= 1000 && !c->target; ++n)
+    {
+        g_autofree char *name = n == 1 ? g_strdup(month) : numbered(month, n, true);
+        g_autofree char *path = g_build_filename(c->folder, name, NULL);
+        if (!exists(path))
+            c->target = g_steal_pointer(&path);
+    }
+    if (!c->target)
+    {
+        fail(c, "No free numbered name was found.");
+        return;
+    }
+    g_ptr_array_sort(c->paths, workflow_by_date);
+    c->targets = g_ptr_array_new_with_free_func(g_free);
+    g_autoptr(GString) detail = g_string_new(c->target);
+    g_string_append_printf(detail, "\n%s\n", T("Copy and number files by date"));
+    const char *output = string_member(c->args, "workflow_output", "");
+    const bool merge = g_str_equal(c->source, "merge");
+    for (guint i = 0; i < c->paths->len; ++i)
+    {
+        const char *path = g_ptr_array_index(c->paths, i);
+        struct stat st;
+        if (lstat(path, &st) < 0 || !S_ISREG(st.st_mode) || danger_secret_path(path) || (merge && !content_is_pdf(path)))
+        {
+            fail(c, merge ? "The selection must contain regular PDF files." : "The workflow needs regular files.");
+            return;
+        }
+        g_autoptr(GDateTime) when = g_date_time_new_from_unix_local(st.st_mtime);
+        g_autofree char *date = g_date_time_format(when ? when : now, "%Y-%m-%d");
+        g_autofree char *base = g_path_get_basename(path);
+        const char *extension = strrchr(base, '.');
+        g_autofree char *name = g_strdup_printf("%s-%03u%s", date, i + 1,
+            extension && extension != base && strlen(extension) <= 20 ? extension : "");
+        if (g_str_equal(name, output))
+        {
+            fail(c, "Choose a workflow output name different from the dated copies.");
+            return;
+        }
+        if (i < 5)
+            g_string_append_printf(detail, "%s → %s\n", base, name);
+        g_ptr_array_add(c->targets, g_steal_pointer(&name));
+    }
+    if (c->paths->len > 5)
+        g_string_append_printf(detail, "… (%u)\n", c->paths->len);
+    if (*output)
+        g_string_append_printf(detail, "%s %s\n", T(merge ? "Merge into" : "Archive into"), output);
+    if (bool_member(c->args, "open_result", false))
+        g_string_append_printf(detail, "%s\n", T("Open the result"));
+    if (bool_member(c->args, "scan_limited", false))
+        g_string_append_printf(detail, "%s\n", T("Search limit reached. The preview includes the matches found so far."));
+    g_autofree char *title = g_strdup_printf(T("Run %s with %u files?"), c->label, c->paths->len);
+    ask(c, DANGER_NONE, title, NULL, detail->str, start_workflow);
+}
+
+static void tool_workflow_run(Call *c)
+{
+    g_autofree char *name = local_workflow_match(c->text);
+    g_autofree char *group = name ? g_strconcat("Workflow ", name, NULL) : NULL;
+    g_autofree char *saved = group ? settings_get(group, "Definition") : NULL;
+    if (!saved)
+    {
+        fail(c, "This workflow has not been saved.");
+        return;
+    }
+    g_autofree char *definition = read_workflow(c, saved);
+    if (!definition)
+    {
+        fail(c, WorkflowFormat);
+        return;
+    }
+    if (json_object_has_member(c->args, "keyword"))
+        start_file_task(c, workflow_scan);
+    else if (select_files(c, false, NULL))
+        review_workflow(c);
 }
 
 // Moves from into folder under name, or under a free numbered name: never
@@ -4893,6 +5553,16 @@ static const struct
     const char *name, *argument;
     void (*start)(Call *c);
 } LocalTools[] = {
+    { "find_content", "query", tool_find_content },
+    { "convert_images", "format", tool_convert_images },
+    { "clipboard_note", NULL, tool_clipboard_note },
+    { "clipboard_json", NULL, tool_clipboard_json },
+    { "clipboard_link", NULL, tool_clipboard_link },
+    { "clipboard_csv", NULL, tool_clipboard_csv },
+    { "resume_job", NULL, tool_resume_job },
+    { "workflow_save", "definition", tool_workflow_save },
+    { "workflow_list", NULL, tool_workflow_list },
+    { "workflow_run", "name", tool_workflow_run },
     { "ocr_region", NULL, tool_ocr_region },
     { "shared_summary", NULL, tool_shared_summary },
     { "shared_tabs", "query", tool_shared_tabs },

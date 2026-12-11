@@ -6,6 +6,7 @@
 
 #include "../src/tools.h"
 #include "../src/json.h"
+#include "../src/jobs.h"
 #include "../src/local.h"
 
 #include <cairo.h>
@@ -637,6 +638,89 @@ static void local_actions(const char *home)
         "OCR, shared tabs and workspace operations stay on the explicit local path");
 }
 
+static void workflow_and_recovery(const char *home)
+{
+    put(home, "workflow-in/first.txt", "first line\ngaranti numarası 544\n");
+    put(home, "workflow-in/second.txt", "second line\n");
+    put(home, "workflow-out/.keep", "");
+    g_autoptr(LocalAction) search = local_action_parse("Son 30 gündeki PDF’lerde “garanti” ara");
+    check(search && g_str_equal(search->tool, "find_content") && bool_member(search->args, "pdf_only", false) &&
+        g_str_equal(string_member(search->args, "query", ""), "garanti"), "the recent PDF search understands quoted Turkish phrases");
+    g_autoptr(LocalAction) contents = local_action_parse("İçerikte ara garanti | ~/İstanbul");
+    g_autoptr(LocalAction) recipe = local_action_parse("İş akışı kaydet Deneme | seçim | ~ | kopyala");
+    check(contents && recipe && g_str_equal(contents->tool, "find_content") && g_str_equal(recipe->tool, "workflow_save") &&
+        g_str_equal(string_member(contents->args, "folder", ""), "~/İstanbul"),
+        "Turkish capital İ starts a command without changing its path arguments");
+    JsonObject *o = local_call("find_content", "{\"query\":\"GARANTI\",\"folder\":\"workflow-in\"}", NO_CARD);
+    JsonArray *docs = array_member(o, "documents");
+    JsonObject *doc = object_at(docs, 0);
+    check(docs && json_array_get_length(docs) == 1 && int_member(doc, "position", 0) == 2 &&
+        strstr(string_member(doc, "snippet", ""), "garanti"), "content search returns the text line and matching excerpt");
+
+    o = local_call("clipboard_link", "{\"clipboard\":\"https://example.org/doc?utm_source=ad&lang=tr&id=2#one\"}", NO_CARD);
+    check(g_str_equal(string_member(o, "clipboard_result", ""), "https://example.org/doc?lang=tr&id=2#one"),
+        "clipboard link cleaning preserves other parameters and the fragment");
+    o = local_call("clipboard_csv", "{\"clipboard\":\"a\\tb\\n1\\t\\\"iki\\tüç\\\"\\n\"}", NO_CARD);
+    check(g_str_equal(string_member(o, "clipboard_result", ""), "\"a\",\"b\"\n\"1\",\"iki\tüç\"\n"),
+        "clipboard CSV preserves tabs inside quoted spreadsheet cells");
+    o = local_call("clipboard_json", "{\"clipboard\":\"{\\\"a\\\":1}\"}", NO_CARD);
+    check(strstr(string_member(o, "clipboard_result", ""), "\n") != NULL, "clipboard JSON is formatted locally");
+    o = local_call("clipboard_note", "{\"clipboard\":\"My note\",\"name\":\"note.txt\",\"folder\":\"workflow-out\"}", ALLOW);
+    check(t.asked && !has_error(o) && holds(home, "workflow-out/note.txt", "My note"),
+        "saving clipboard text previews and creates a note");
+
+    g_autofree char *pdfunite = g_find_program_in_path("pdfunite");
+    if (pdfunite)
+    {
+        put(home, "Downloads/.keep", "");
+        g_autofree char *first = at(home, "Downloads/a.pdf");
+        g_autofree char *second = at(home, "Downloads/b.pdf");
+        draw_fixture(first, true);
+        draw_fixture(second, true);
+        o = local_call("find_content", "{\"query\":\"RUN7\",\"folder\":\"Downloads\",\"pdf_only\":true}", NO_CARD);
+        docs = array_member(o, "documents");
+        doc = object_at(docs, 0);
+        check(docs && json_array_get_length(docs) == 2 && bool_member(doc, "pdf", false) &&
+            int_member(doc, "position", 0) == 1 && strstr(string_member(doc, "snippet", ""), "RUN7"),
+            "search uses the PDF text layer and reports the matching page");
+        o = local_call("workflow_save", "{\"definition\":\"Belgeler | pdf 30 RUN7 | workflow-out | birleştir Paket.pdf | aç\"}", NO_CARD);
+        check(bool_member(o, "workflow_saved", false) && !t.asked, "a workflow with a PDF selector is saved");
+        o = local_call("workflow_run", "{\"name\":\"belgeler\"}", ALLOW);
+        const char *output = string_member(o, "output", "");
+        check(t.asked && !has_error(o) && int_member(o, "completed", 0) == 2 &&
+            g_str_has_suffix(output, "/Paket.pdf") && g_file_test(output, G_FILE_TEST_IS_REGULAR) &&
+            bool_member(o, "open_result", false) && g_file_test(first, G_FILE_TEST_IS_REGULAR),
+            "a saved workflow previews, copies, combines and publishes dated PDF files");
+    }
+
+    put(home, "job-input/first.txt", "first");
+    put(home, "job-input/second.txt", "second");
+    put(home, "job-output/payload", "first");
+    g_autofree char *folder = at(home, "job-output");
+    g_autofree char *payload = at(home, "job-output/payload");
+    g_autofree char *target = at(home, "job-output/first.txt");
+    g_autoptr(GPtrArray) sources = g_ptr_array_new_with_free_func(g_free);
+    g_ptr_array_add(sources, at(home, "job-input/first.txt"));
+    g_ptr_array_add(sources, at(home, "job-input/second.txt"));
+    g_autoptr(JsonObject) job = job_plan("copy", folder, NULL, 0, sources, NULL, NULL);
+    bool intent = job && job_checkpoint(job, 0, payload, target) && g_rename(payload, target) == 0;
+    check(intent, "a file copy writes its intent before publishing an output");
+    if (intent)
+    {
+        g_autofree char *id = g_strdup(string_member(job, "id", ""));
+        g_clear_pointer(&job, json_object_unref);
+        job = job_lookup(id);
+        check(job && job_done(job, 0) && !job_done(job, 1), "a reopened job recognizes a committed file after an interruption");
+        g_autofree char *args = g_strdup_printf("{\"job_id\":\"%s\"}", id);
+        o = local_call("resume_job", args, ALLOW);
+        check(t.asked && int_member(o, "job_done", 0) == 2 && int_member(o, "transferred", 0) == 1 &&
+            holds(home, "job-output/first.txt", "first") && holds(home, "job-output/second.txt", "second") &&
+            !there(home, "job-output/first (2).txt"), "resuming a saved job processes only the remaining file");
+    }
+    check(!declared("find_content") && !declared("workflow_run") && !declared("clipboard_note") && !declared("resume_job"),
+        "clipboard, local content and saved jobs are only exposed to local actions");
+}
+
 static void download_round_trip(const char *home)
 {
     check(declared("download"), "download is offered");
@@ -1176,6 +1260,7 @@ int main(void)
     g_clear_pointer(&web.prompt, g_free);
 
     download_round_trip(home);
+    workflow_and_recovery(home);
 
     if (g_getenv("RUN7_MCP_MOCK"))
         mcp_round_trip();

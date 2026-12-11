@@ -18,3 +18,4 @@ void local_action_free(LocalAction *action);
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(LocalAction, local_action_free)
 
 char *local_workspace_match(const char *text);
+char *local_workflow_match(const char *text);

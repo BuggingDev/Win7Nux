@@ -66,7 +66,7 @@ static JsonObject *sanitize_tab(JsonObject *item)
     return tab;
 }
 
-static bool save_share(JsonObject *message)
+static bool save_share(JsonObject *message, const char *channel, GHashTable *allowed)
 {
     const char *kind = string_member(message, "kind", "");
     g_autoptr(JsonObject) shared = json_object_new();
@@ -92,11 +92,22 @@ static bool save_share(JsonObject *message)
         JsonArray *tabs = json_array_new();
         for (guint i = 0; i < MIN(json_array_get_length(submitted), TAB_LIMIT); ++i)
         {
-            JsonObject *tab = sanitize_tab(object_at(submitted, i));
+            JsonObject *source = object_at(submitted, i);
+            JsonObject *tab = sanitize_tab(source);
             if (tab)
+            {
+                gint64 id = int_member(source, "id", -1);
+                if (channel && id > 0 && id <= G_MAXINT32)
+                {
+                    json_object_set_int_member(tab, "id", id);
+                    g_hash_table_add(allowed, GINT_TO_POINTER((gint)id));
+                }
                 json_array_add_object_element(tabs, tab);
+            }
         }
         json_object_set_array_member(shared, "tabs", tabs);
+        if (channel)
+            json_object_set_string_member(shared, "channel", channel);
     }
     else
         return false;
@@ -108,26 +119,75 @@ static bool save_share(JsonObject *message)
     return path && g_file_set_contents_full(path, body, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL);
 }
 
+static bool native_reply(const char *body)
+{
+    uint32_t length = (uint32_t)strlen(body);
+    return fwrite(&length, sizeof(length), 1, stdout) == 1 &&
+        fwrite(body, 1, length, stdout) == length && fflush(stdout) == 0;
+}
+
+static char *channel_path(const char *channel)
+{
+    if (!channel || !g_uuid_string_is_valid(channel))
+        return NULL;
+    g_autofree char *name = g_strconcat(channel, ".sock", NULL);
+    return share_path(name);
+}
+
+static void relay_activations(GSocket *socket, GHashTable *allowed)
+{
+    GPollFD fds[] = {{STDIN_FILENO, G_IO_IN, 0}, {g_socket_get_fd(socket), G_IO_IN, 0}};
+    gint64 deadline = now_ms() + SHARE_SECONDS * 1000;
+    while (now_ms() < deadline)
+    {
+        if (g_poll(fds, G_N_ELEMENTS(fds), MAX(0, deadline - now_ms())) <= 0 || fds[0].revents)
+            break;
+        if (!(fds[1].revents & G_IO_IN))
+            break;
+        gint32 id = 0;
+        if (g_socket_receive(socket, (char *)&id, sizeof(id), NULL, NULL) == sizeof(id) &&
+            g_hash_table_contains(allowed, GINT_TO_POINTER(id)))
+        {
+            g_autofree char *body = g_strdup_printf("{\"kind\":\"activate\",\"id\":%d}", id);
+            if (!native_reply(body))
+                break;
+        }
+    }
+}
+
 int browser_host_main(void)
 {
     // The WebExtensions native messaging protocol uses native byte order.
+    const char *failure = "{\"ok\":false,\"error\":\"Run7 could not save this share.\"}";
     uint32_t length = 0;
-    bool stored = false;
-    if (fread(&length, sizeof(length), 1, stdin) == 1 && length > 0 && length <= MAX_MESSAGE)
-    {
-        g_autofree char *buffer = g_malloc(length);
-        if (fread(buffer, 1, length, stdin) == length && g_utf8_validate(buffer, length, NULL))
-        {
-            g_autoptr(JsonParser) parser = json_parser_new();
-            JsonObject *message = parse_object(parser, buffer, length);
-            stored = message && save_share(message);
-        }
-    }
-    const char *response = stored ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"Run7 could not save this share.\"}";
-    length = (uint32_t)strlen(response);
-    if (fwrite(&length, sizeof(length), 1, stdout) != 1 || fwrite(response, 1, length, stdout) != length)
+    if (fread(&length, sizeof(length), 1, stdin) != 1 || !length || length > MAX_MESSAGE)
+        return native_reply(failure) ? 0 : 1;
+    g_autofree char *buffer = g_malloc(length);
+    if (fread(buffer, 1, length, stdin) != length || !g_utf8_validate(buffer, length, NULL))
+        return native_reply(failure) ? 0 : 1;
+    g_autoptr(JsonParser) parser = json_parser_new();
+    JsonObject *message = parse_object(parser, buffer, length);
+    if (!message)
+        return native_reply(failure) ? 0 : 1;
+    if (!bool_member(message, "live", false) || !g_str_equal(string_member(message, "kind", ""), "tabs"))
+        return native_reply(save_share(message, NULL, NULL) ? "{\"ok\":true}" : failure) ? 0 : 1;
+
+    g_autofree char *channel = g_uuid_string_random();
+    g_autofree char *path = channel_path(channel);
+    g_autoptr(GSocket) socket = path ? g_socket_new(G_SOCKET_FAMILY_UNIX, G_SOCKET_TYPE_DATAGRAM,
+        G_SOCKET_PROTOCOL_DEFAULT, NULL) : NULL;
+    g_autoptr(GSocketAddress) address = path ? g_unix_socket_address_new(path) : NULL;
+    if (!socket || !g_socket_bind(socket, address, FALSE, NULL))
+        return native_reply(failure) ? 0 : 1;
+    g_autoptr(GHashTable) allowed = g_hash_table_new(g_direct_hash, g_direct_equal);
+    bool stored = save_share(message, channel, allowed);
+    bool replied = native_reply(stored ? "{\"ok\":true}" : failure);
+    if (stored && replied)
+        relay_activations(socket, allowed);
+    g_unlink(path);
+    if (!replied)
         return 1;
-    return fflush(stdout) == 0 ? 0 : 1;
+    return 0;
 }
 
 int browser_register(const char *manifest)
@@ -177,6 +237,35 @@ JsonObject *browser_shared_page(void)
 {
     JsonObject *page = read_share("page");
     return page ? page : error_result("Share the active page with the Run7 browser extension first.");
+}
+
+JsonObject *browser_tab_snapshot(void)
+{
+    return read_share("tabs");
+}
+
+char *browser_tab_target(JsonObject *snapshot, JsonObject *tab)
+{
+    const char *channel = string_member(snapshot, "channel", NULL);
+    gint64 id = int_member(tab, "id", -1);
+    return channel && g_uuid_string_is_valid(channel) && id > 0 && id <= G_MAXINT32 ?
+        g_strdup_printf("%s:%" G_GINT64_FORMAT, channel, id) : NULL;
+}
+
+bool browser_activate_tab(const char *target)
+{
+    g_auto(GStrv) parts = g_strsplit(target, ":", 2);
+    g_autofree char *path = channel_path(parts[0]);
+    gint64 number;
+    if (!path || !parts[1] || !g_ascii_string_to_signed(parts[1], 10, 1, G_MAXINT32, &number, NULL))
+        return false;
+    gint32 id = (gint32)number;
+    g_autoptr(GSocket) socket = g_socket_new(G_SOCKET_FAMILY_UNIX, G_SOCKET_TYPE_DATAGRAM, G_SOCKET_PROTOCOL_DEFAULT, NULL);
+    if (!socket)
+        return false;
+    g_socket_set_blocking(socket, FALSE);
+    g_autoptr(GSocketAddress) address = g_unix_socket_address_new(path);
+    return g_socket_send_to(socket, address, (const char *)&id, sizeof(id), NULL, NULL) == sizeof(id);
 }
 
 JsonObject *browser_page_summary(void)

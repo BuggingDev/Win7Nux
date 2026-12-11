@@ -56,7 +56,11 @@ onClick(tabsButton, async () => {
         return;
     }
     const tabs = (await api.tabs.query({})).filter(tab => !tab.incognito && /^https?:\/\//.test(tab.url ?? ""))
-        .slice(0, 96).map(tab => ({ title: tab.title ?? "", url: tab.url }));
-    await share({kind: "tabs", tabs},
-        words("Shared. Type “find tabs” and a search term in Run7.", "Paylaşıldı. Run7’ye “açık sekmelerde … bul” yaz."));
+        .slice(0, 96).map(tab => ({ id: tab.id, title: tab.title ?? "", url: tab.url }));
+    const result = await api.runtime.sendMessage({kind: "share-tabs", tabs});
+    if (!result?.ok) {
+        throw new Error(result?.error ?? "Run7 returned no response.");
+    }
+    message.textContent = words("Shared. Search a tab title in Run7 to switch to it.",
+        "Paylaşıldı. Sekmenin başlığını Run7’de aratarak sekmeye geçebilirsin.");
 });

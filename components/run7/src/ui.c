@@ -109,7 +109,7 @@ static struct
     const char *message;
     PangoLayout *message_layout;
     guint searching_timer, run_timer;
-    bool run_pending;
+    bool run_pending, result_selected;
     double pointer_x, pointer_y;
 
     // Gemini
@@ -826,6 +826,7 @@ static void ensure_visible(void)
 
 static void set_current(int index)
 {
+    ui.result_selected = ui.rows_fresh;
     if (index == ui.current)
         return;
     int first = ui.first;
@@ -855,7 +856,7 @@ static void show_results(bool new_query)
     set_message(NULL);
     GPtrArray *results = query_results(ui.query);
     g_autofree char *current_id = NULL;
-    if (!new_query && ui.current >= 0 && ui.current < (int)ui.rows->len)
+    if (!new_query && ui.result_selected && ui.current >= 0 && ui.current < (int)ui.rows->len)
         current_id = g_strdup(((Row *)g_ptr_array_index(ui.rows, ui.current))->id);
 
     // A row that stays keeps its glow and, when its words are the same, its layouts
@@ -938,6 +939,16 @@ static gboolean searching(gpointer data)
 }
 
 static void run_selected(void);
+static const Result *current_result(void);
+
+static bool best_match_pending(void)
+{
+    if (!ui.rows_fresh)
+        return true;
+    const Result *result = current_result();
+    return ui.query && query_pending(ui.query) && result && result->kind == KIND_WEB &&
+        result->score == 1 && !ui.result_selected;
+}
 
 static void query_changed(Query *query, void *data)
 {
@@ -947,7 +958,7 @@ static void query_changed(Query *query, void *data)
         show_results(!ui.rows_fresh);
     else if (!query_pending(query))
         no_matches();
-    if (ui.run_pending && ui.rows_fresh && (!query_pending(query) || ui.rows->len))
+    if (ui.run_pending && !best_match_pending())
         run_selected();
 }
 
@@ -1018,6 +1029,7 @@ static void search(const char *text)
     g_free(ui.query_text);
     ui.query_text = g_steal_pointer(&words);
     ui.run_pending = false;
+    ui.result_selected = false;
     g_clear_handle_id(&ui.run_timer, g_source_remove);
     g_clear_handle_id(&ui.searching_timer, g_source_remove);
     g_clear_pointer(&ui.query, query_free);
@@ -1161,7 +1173,7 @@ static gboolean run_timeout(gpointer data)
 
 static void run_current(void)
 {
-    if (!ui.rows_fresh)
+    if (best_match_pending())
     {
         // Typed and pressed Enter at once: the best match runs when it is there
         ui.run_pending = true;
@@ -1871,6 +1883,7 @@ static void reset_session(void)
     g_clear_pointer(&ui.query, query_free);
     g_clear_pointer(&ui.tab_snapshot, json_object_unref);
     ui.run_pending = false;
+    ui.result_selected = false;
     g_clear_handle_id(&ui.run_timer, g_source_remove);
     g_clear_handle_id(&ui.searching_timer, g_source_remove);
     g_clear_handle_id(&ui.caret_timer, g_source_remove);

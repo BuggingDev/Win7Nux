@@ -38,8 +38,8 @@ Item {
         ];
         const edge = distances.indexOf(Math.min(...distances));
         const horizontal = edge >= 2;
-        const tabWidth = Math.min(bounds.width, (horizontal ? 42 : 12) * u);
-        const tabHeight = Math.min(bounds.height, (horizontal ? 12 : 42) * u);
+        const tabWidth = Math.min(bounds.width, (horizontal ? 42 : 16) * u);
+        const tabHeight = Math.min(bounds.height, (horizontal ? 16 : 42) * u);
         const centeredX = card.x + (card.width - tabWidth) / 2;
         const centeredY = card.y + (card.height - tabHeight) / 2;
         return {

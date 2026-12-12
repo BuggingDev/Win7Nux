@@ -31,7 +31,43 @@ PlasmoidItem {
     readonly property real length: player ? player.length : 0      // µs
     readonly property real rate: player && player.rate > 0 ? player.rate : 1
     readonly property bool tracking: fullRepresentationItem?.playbackVisible ?? false
-    readonly property string art: player ? player.artUrl : ""
+    // Players hand the cover over as a file:// or http(s) URL, a data: URI
+    // (mpv's embedded art), occasionally a bare path. Make it loadable as an
+    // Image source: a bare absolute path becomes file://, and literal spaces
+    // in a file URL become %20 (an already-encoded %20 is left alone).
+    function artImageUrl(u) {
+        if (!u)
+            return "";
+        u = String(u).trim();
+        if (u.startsWith("/"))
+            u = "file://" + u;
+        if (u.startsWith("file:"))
+            u = u.split(" ").join("%20");
+        return u;
+    }
+    readonly property string art: artImageUrl(player ? player.artUrl : "")
+    readonly property real volume: player ? player.volume : 0
+    readonly property bool canVolume: !!player && player.canControl
+    property real volumeBeforeMute: -1
+    function toggleMute() {
+        if (!canVolume)
+            return;
+        if (volume > 0.001) {
+            volumeBeforeMute = volume;
+            player.volume = 0;
+        } else if (volumeBeforeMute > 0) {
+            player.volume = Math.min(1, volumeBeforeMute);
+        }
+    }
+    // how many players the model knows (its row count carries one extra row)
+    property int playerCount: 0
+    readonly property bool multiplePlayers: playerCount > 1
+    readonly property string playerIdentity: player ? player.identity : ""
+    Connections {
+        target: mpris
+        function onRowsInserted() { root.playerCount = Math.max(0, mpris.rowCount() - 1) }
+        function onRowsRemoved() { root.playerCount = Math.max(0, mpris.rowCount() - 1) }
+    }
     // ------------------------------------------------------------ settings
     // The settings page (contents/config) sets these. Each is read live, so a change shows
     // at once; the defaults are the look as drawn (main.xml).
@@ -49,6 +85,9 @@ PlasmoidItem {
     readonly property color glowColour: Plasmoid.configuration.wmpBar ? "#7fe0ff"
                                       : Qt.lighter(Plasmoid.configuration.barColour, 1.3)
     readonly property string artistAlbum: [artist, album].filter(s => s).join(" — ")
+    // the tooltips' subtitle: with several players around, name the one shown
+    readonly property string artistAlbumPlayer: multiplePlayers && playerIdentity
+        ? (artistAlbum ? artistAlbum + " · " + playerIdentity : playerIdentity) : artistAlbum
 
     // ------------------------------------------------------------ custom CSS
     // The custom CSS (mpcss.js), parsed when its text changes. A part asks for a property with
@@ -397,6 +436,8 @@ PlasmoidItem {
             Plasmoid.configuration.panelHeight = 404;
             Plasmoid.configuration.layoutVersion = 3;
         }
+        // players already fetched by now may have missed the model's insert signals
+        Qt.callLater(() => playerCount = Math.max(0, mpris.rowCount() - 1));
     }
 
     toolTipMainText: player ? (track || player.identity) : i18n("Media Player")
@@ -434,8 +475,9 @@ PlasmoidItem {
         readonly property real playerHeight: (hasLyricsButton ? 344 : 320) - coverSpaceSaved
         readonly property real lyricsHeight: [144, 184, 268][Plasmoid.configuration.lyricPanelSize] ?? 184
         designHeightNow: playerHeight + lyricsHeight * root.lyricT
-        layoutBodyHeight: collapsed ? bodyHeight
-            : (playerHeight + (root.lyricsWanted || root.lyricT > 0 ? lyricsHeight : 0)) * scaleNow * u
+        sizeAnimDuration: Math.round(180 * root.animK)   // collapse/expand animates; off in lightest mode
+        // follows lyricT, so the reserved box grows/shrinks with the panel animation instead of jumping
+        layoutBodyHeight: collapsed ? bodyHeight : designHeightNow * scaleNow * u
         collapsedMin: 96
         collapsedMax: 1000
         collapseSide: face.coverSideFull / frame.u     // the cover's size in the layout
@@ -444,6 +486,16 @@ PlasmoidItem {
         openText: i18n("Open the player")
         onOpenRequested: {
             if (root.player)
+                root.player.Raise();
+        }
+        // a click on an edge grip that never became a resize: while collapsed the whole
+        // square is the cover, so it counts as a cover click (the grips lie over its edges)
+        onEdgeGripClicked: {
+            if (!frame.collapsed)
+                return;
+            if (Plasmoid.configuration.coverClick === 0)
+                frame.setCollapsed(false);
+            else if (Plasmoid.configuration.coverClick === 1 && root.player && root.player.canRaise)
                 root.player.Raise();
         }
         // The design is 240 units wide (the reference's proportions) and the box is the
@@ -574,7 +626,44 @@ PlasmoidItem {
                 x: face.px(120) - w / 2
                 y: face.collapsed ? (face.height - h) / 2 : face.oy + 31.48 * face.k
                 width: w; height: h
-                readonly property bool hasCover: root.art !== "" && cover.status === Image.Ready
+                readonly property bool hasCover: coverRequest !== "" && cover.status === Image.Ready
+                // What the cover should show now: the player's art first, then -
+                // only for a local art file - the folder artwork beside it, when
+                // the player's art is missing, deleted or not an image at all.
+                // (libkmpris exposes no track URL, so with no artUrl there is no
+                // folder to look in: the note is all that can be shown then.)
+                property int coverStage: 0
+                property int coverRetries: 0
+                readonly property var folderArt: ["cover.jpg", "cover.png", "cover.jpeg", "cover.webp",
+                                                  "folder.jpg", "folder.png", "front.jpg", "album.jpg"]
+                readonly property string artDir: root.art.startsWith("file://") && root.art.lastIndexOf("/") >= 7
+                    ? root.art.slice(0, root.art.lastIndexOf("/") + 1) : ""
+                readonly property string coverRequest: !visible ? ""
+                    : (coverStage > 0 && artDir !== "") ? artDir + (folderArt[coverStage - 1] ?? "") : root.art
+                function resetCover() {
+                    coverStage = 0;
+                    coverRetries = 0;
+                    cover.reloadArt();
+                }
+                function coverFailed() {
+                    if (artDir !== "" && coverStage < folderArt.length)
+                        coverStage++;
+                    else if (coverRetries < 2) {   // the art file may appear a moment later
+                        coverRetries++;
+                        coverRetry.restart();
+                    }
+                }
+                Connections {
+                    target: root
+                    function onArtChanged() { artArea.resetCover(); }
+                    function onPlaybackTrackKeyChanged() { artArea.resetCover(); }
+                    function onPlayerChanged() { artArea.resetCover(); }
+                }
+                Timer {
+                    id: coverRetry
+                    interval: 1500
+                    onTriggered: cover.reloadArt()
+                }
                 readonly property real corner: face.collapsed ? 14 * face.k : 0
                 readonly property real coverRadius: root.cssNumber(["mp-cover"], "border-radius", 6.67) * face.k
                 readonly property bool maskCover: visible && !face.collapsed && hasCover && coverRadius > 0
@@ -599,13 +688,31 @@ PlasmoidItem {
                     Image {
                         id: cover
                         anchors.fill: parent
-                        source: artArea.visible ? root.art : ""
+                        // Loaded by hand, not bound: a track change can reuse the
+                        // very same art URL with new contents (a cache file or
+                        // temp art overwritten in place), which a bound source -
+                        // and the pixmap cache - would never notice. reloadArt()
+                        // clears and reassigns, and cache:false keeps the global
+                        // pixmap cache out of it.
+                        property string wanted: artArea.coverRequest
+                        source: ""
+                        cache: false
                         fillMode: Image.PreserveAspectCrop
                         asynchronous: true
                         smooth: true
                         mipmap: !root.lightest
                         sourceSize: Qt.size(427, 434)
                         visible: artArea.hasCover
+                        function reloadArt() {
+                            source = "";
+                            Qt.callLater(function() { cover.source = cover.wanted; });
+                        }
+                        Component.onCompleted: reloadArt()
+                        onWantedChanged: reloadArt()
+                        onStatusChanged: {
+                            if (status === Image.Error)
+                                artArea.coverFailed();
+                        }
                     }
                     NoteArt {
                         anchors.fill: parent
@@ -623,17 +730,108 @@ PlasmoidItem {
                 }
                 PlasmaCore.ToolTipArea {
                     anchors.fill: parent
-                    active: !!root.player && root.tips
+                    // collapsed uses the clamped tooltip below: the native one can spill off-screen
+                    active: !!root.player && root.tips && !face.collapsed
                     mainText: root.track || (root.player ? root.player.identity : "")
-                    subText: [root.artist, root.album].filter(s => s).join(" · ")
+                    subText: root.artistAlbumPlayer
                     MouseArea { // a click: the cover alone, the player opened, or nothing (coverClick)
                         anchors.fill: parent
+                        hoverEnabled: true
                         cursorShape: Plasmoid.configuration.coverClick === 2 ? Qt.ArrowCursor : Qt.PointingHandCursor
                         onClicked: {
                             if (Plasmoid.configuration.coverClick === 0)
                                 frame.setCollapsed(!frame.collapsed);
                             else if (Plasmoid.configuration.coverClick === 1 && root.player && root.player.canRaise)
                                 root.player.Raise();
+                        }
+                    }
+                }
+                Rectangle { // which player is shown, when several are around (collapsed only)
+                    visible: face.collapsed && root.multiplePlayers && root.playerIdentity !== ""
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: Math.max(2, 4 * face.k)
+                    width: Math.min(idText.implicitWidth + 12, artArea.width - 4)
+                    height: idText.implicitHeight + 5
+                    radius: Math.max(2, 4 * face.k)
+                    color: "#800d1d30"
+                    border.color: "#5594c3de"
+                    border.width: Math.max(1, face.k)
+                    Text {
+                        id: idText
+                        anchors.centerIn: parent
+                        width: parent.width - 12
+                        horizontalAlignment: Text.AlignHCenter
+                        elide: Text.ElideRight
+                        text: root.playerIdentity
+                        textFormat: Text.PlainText
+                        color: "#eaf4ff"
+                        font.pixelSize: Math.max(8, 10 * face.k)
+                    }
+                }
+                MouseArea { // collapsed: the cover click, plus a tooltip clamped inside the square
+                    id: coverHover
+                    visible: face.collapsed
+                    enabled: visible
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Plasmoid.configuration.coverClick === 2 ? Qt.ArrowCursor : Qt.PointingHandCursor
+                    property bool tipShown: false
+                    onContainsMouseChanged: {
+                        if (containsMouse)
+                            tipDelay.restart();
+                        else {
+                            tipShown = false;
+                            tipDelay.stop();
+                        }
+                    }
+                    Timer {
+                        id: tipDelay
+                        interval: 500
+                        onTriggered: coverHover.tipShown = true
+                    }
+                    onClicked: {
+                        if (Plasmoid.configuration.coverClick === 0)
+                            frame.setCollapsed(false);
+                        else if (Plasmoid.configuration.coverClick === 1 && root.player && root.player.canRaise)
+                            root.player.Raise();
+                    }
+                }
+                Rectangle { // the collapsed cover's tooltip, kept inside the square
+                    visible: face.collapsed && coverHover.tipShown && !!root.player
+                    z: 10
+                    x: Math.max(0, Math.min(artArea.width - width, coverHover.mouseX + 12))
+                    y: coverHover.mouseY + 16 + height <= artArea.height
+                        ? coverHover.mouseY + 16 : Math.max(0, coverHover.mouseY - height - 10)
+                    width: Math.min(Math.max(tipMain.implicitWidth, tipSub.implicitWidth) + 16, artArea.width - 2)
+                    height: tipCol.implicitHeight + 12
+                    radius: Math.max(3, 6 * face.k)
+                    color: "#e8253547"
+                    border.color: "#94c3def2"
+                    border.width: Math.max(1, face.k)
+                    Column {
+                        id: tipCol
+                        anchors.fill: parent
+                        anchors.margins: 6
+                        Text {
+                            id: tipMain
+                            width: parent.width
+                            elide: Text.ElideRight
+                            text: root.track || root.playerIdentity
+                            textFormat: Text.PlainText
+                            color: "#f2f8ff"
+                            font.pixelSize: Math.max(9, 11 * face.k)
+                            font.bold: true
+                        }
+                        Text {
+                            id: tipSub
+                            visible: text !== ""
+                            width: parent.width
+                            elide: Text.ElideRight
+                            text: root.artistAlbumPlayer
+                            textFormat: Text.PlainText
+                            color: "#b7cde0"
+                            font.pixelSize: Math.max(8, 9.5 * face.k)
                         }
                     }
                 }
@@ -645,7 +843,9 @@ PlasmoidItem {
                 readonly property real fs: root.cssNumber(names, "font-size", Plasmoid.configuration.titleSize)
                 visible: !face.collapsed && Plasmoid.configuration.showTitle && root.cssOn(names)
                 x: face.px(18); y: face.controlY(198.9)
-                width: 204 * face.k; height: 31 * face.k
+                width: 204 * face.k
+                // two lines fit even at the smallest scale, without reaching the artist line below
+                height: Math.min(Math.max(31 * face.k, 2 * lineHeight), 34.4 * face.k)
                 textFormat: Text.PlainText
                 horizontalAlignment: root.alignOf(root.cssAlign(names, root.metadataAlignName))
                 verticalAlignment: Text.AlignTop
@@ -653,7 +853,7 @@ PlasmoidItem {
                 maximumLineCount: 2
                 elide: Text.ElideRight
                 lineHeightMode: Text.FixedHeight
-                lineHeight: Math.max(12.5, 14.8 * face.k * fs / 13)
+                lineHeight: Math.max(11, 14.8 * face.k * fs / 13)
                 text: root.player ? (root.track || root.player.identity) : i18n("No media playing")
                 color: root.cssColour(names, ["color"], Plasmoid.configuration.textColour)
                 font.family: root.cssFamily(names, root.fontName)
@@ -699,7 +899,7 @@ PlasmoidItem {
             Text {
                 readonly property var names: ["mp-time", "mp-text"]
                 visible: !face.collapsed && Plasmoid.configuration.showTimes && root.cssOn(names)
-                x: face.px(209.1); y: face.controlY(252.4)
+                x: face.px(204.1); y: face.controlY(252.4)   // ends at 234.1: padding inside the card's right edge
                 width: 30 * face.k; height: 10 * face.k
                 horizontalAlignment: root.alignOf(root.cssAlign(names, "right"))
                 verticalAlignment: Text.AlignTop
@@ -796,7 +996,9 @@ PlasmoidItem {
                 onCanceled: playerAtPress = null
                 Rectangle {
                     visible: seekBar.containsMouse || seekBar.pressed
-                    x: Math.max(0, Math.min(parent.width - width, playedPart.progress * parent.width - width / 2))
+                    // previews the pointer while hovering; follows the played position otherwise
+                    x: Math.max(0, Math.min(parent.width - width,
+                        (seekBar.containsMouse ? seekBar.ratio : playedPart.progress) * parent.width - width / 2))
                     anchors.verticalCenter: parent.verticalCenter
                     width: Math.max(4, 8 * face.k)
                     height: width
@@ -1025,9 +1227,123 @@ PlasmoidItem {
                 }
                 MouseArea {
                     id: playArea
-                    anchors.fill: parent
+                    // a slightly generous square around the round orb: no dead corners
+                    anchors.centerIn: parent
+                    width: parent.width + 4 * face.k; height: parent.height + 4 * face.k
                     hoverEnabled: true
                     onClicked: root.togglePlayback()
+                }
+            }
+
+            // Volume: a speaker button (a click mutes) with a slider flyout on hover.
+            Item {
+                id: volCluster
+                visible: !face.collapsed && root.canVolume && root.cssOn(["mp-volume"])
+                x: face.px(191); y: face.controlY(280.9)
+                width: 31 * face.k; height: 19.26 * face.k
+                readonly property bool muted: root.volume <= 0.001
+                Rectangle { // the button's glass, like the skip boxes
+                    anchors.fill: parent
+                    radius: 4 * face.k
+                    border.color: volBtn.containsMouse ? "#d5f7ff" : "#a6c2e2"
+                    border.width: Math.max(1, 0.4 * face.k)
+                    gradient: Gradient {
+                        GradientStop { position: 0; color: "#52779a" }
+                        GradientStop { position: 0.5; color: "#284c70" }
+                        GradientStop { position: 1; color: "#153659" }
+                    }
+                }
+                Shape { // the speaker: waves, or a cross when muted
+                    width: parent.width; height: parent.height
+                    preferredRendererType: Shape.CurveRenderer
+                    ShapePath {
+                        strokeColor: "transparent"; fillColor: "#dfeaf5"
+                        startX: 5 * face.k; startY: 6.5 * face.k
+                        PathLine { x: 10 * face.k; y: 6.5 * face.k }
+                        PathLine { x: 15.5 * face.k; y: 2.5 * face.k }
+                        PathLine { x: 15.5 * face.k; y: 16.76 * face.k }
+                        PathLine { x: 10 * face.k; y: 12.76 * face.k }
+                        PathLine { x: 5 * face.k; y: 12.76 * face.k }
+                        PathLine { x: 5 * face.k; y: 6.5 * face.k }
+                    }
+                }
+                Shape { // the waves (a ShapePath has no visible of its own)
+                    visible: !volCluster.muted
+                    width: parent.width; height: parent.height
+                    preferredRendererType: Shape.CurveRenderer
+                    ShapePath {
+                        strokeColor: "#dfeaf5"; strokeWidth: Math.max(1, 1.3 * face.k); fillColor: "transparent"
+                        capStyle: ShapePath.RoundCap
+                        startX: 18.5 * face.k; startY: 5.5 * face.k
+                        PathAngleArc { centerX: 16.5 * face.k; centerY: 9.63 * face.k; radiusX: 3.5 * face.k; radiusY: 5 * face.k; startAngle: -55; sweepAngle: 110 }
+                        PathMove { x: 20.2 * face.k; y: 2.7 * face.k }
+                        PathAngleArc { centerX: 16.5 * face.k; centerY: 9.63 * face.k; radiusX: 6.5 * face.k; radiusY: 8.5 * face.k; startAngle: -55; sweepAngle: 110 }
+                    }
+                }
+                Shape { // the cross, when muted
+                    visible: volCluster.muted
+                    width: parent.width; height: parent.height
+                    preferredRendererType: Shape.CurveRenderer
+                    ShapePath {
+                        strokeColor: "#dfeaf5"; strokeWidth: Math.max(1, 1.3 * face.k); fillColor: "transparent"
+                        capStyle: ShapePath.RoundCap
+                        startX: 19 * face.k; startY: 5.5 * face.k
+                        PathLine { x: 25 * face.k; y: 13.76 * face.k }
+                        PathMove { x: 19 * face.k; y: 13.76 * face.k }
+                        PathLine { x: 25 * face.k; y: 5.5 * face.k }
+                    }
+                }
+                MouseArea {
+                    id: volBtn
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.toggleMute()
+                }
+                Item { // the slider flyout, above the button (its area bridges down to the button)
+                    id: volPop
+                    visible: volBtn.containsMouse || volArea.containsMouse
+                    x: -84 * face.k; y: -40 * face.k
+                    width: 115 * face.k; height: 44 * face.k
+                    z: 20
+                    Rectangle {
+                        width: parent.width; height: 32 * face.k
+                        radius: 6 * face.k
+                        color: "#e8253547"
+                        border.color: "#94c3def2"
+                        border.width: Math.max(1, face.k)
+                    }
+                    Rectangle { // the groove
+                        x: 12 * face.k; y: 16 * face.k - height / 2
+                        width: 91 * face.k; height: Math.max(2, 4 * face.k)
+                        radius: height / 2
+                        color: "#95203144"
+                        Rectangle { // the level
+                            width: parent.width * Math.min(1, Math.max(0, root.volume))
+                            height: parent.height; radius: height / 2
+                            color: "#51c1f9"
+                        }
+                    }
+                    Rectangle { // the thumb
+                        y: 16 * face.k - height / 2
+                        x: Math.max(12 * face.k, Math.min(12 * face.k + 91 * face.k - width,
+                            12 * face.k + 91 * face.k * Math.min(1, Math.max(0, root.volume)) - width / 2))
+                        width: Math.max(4, 8 * face.k); height: width
+                        radius: width / 2
+                        color: "#d5f3ff"
+                    }
+                    MouseArea {
+                        id: volArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        function setFromX(mx) {
+                            if (root.canVolume)
+                                root.player.volume = Math.max(0, Math.min(1, (mx - 12 * face.k) / (91 * face.k)));
+                        }
+                        onPressed: mouse => { if (mouse.y < 32 * face.k) setFromX(mouse.x) }
+                        onPositionChanged: mouse => { if (pressed && mouse.y < 32 * face.k) setFromX(mouse.x) }
+                    }
                 }
             }
 
@@ -1062,6 +1378,21 @@ PlasmoidItem {
                         settings: Plasmoid.configuration
                         unit: face.k
                     }
+                }
+            }
+
+            // collapsed with the cover hidden by CSS: the square would be blank and dead,
+            // so a click on it counts as a cover click
+            MouseArea {
+                visible: face.collapsed && !root.cssOn(["mp-cover"])
+                enabled: visible
+                anchors.fill: parent
+                cursorShape: Plasmoid.configuration.coverClick === 2 ? Qt.ArrowCursor : Qt.PointingHandCursor
+                onClicked: {
+                    if (Plasmoid.configuration.coverClick === 0)
+                        frame.setCollapsed(false);
+                    else if (Plasmoid.configuration.coverClick === 1 && root.player && root.player.canRaise)
+                        root.player.Raise();
                 }
             }
         }

@@ -53,6 +53,7 @@ Item {
     property bool openEnabled: true
     property string openText: ""
     signal openRequested()
+    signal edgeGripClicked(real x, real y)   // an edge grip clicked without dragging (frame coords): a body click the grip covered
 
     // while an edge or a corner is being dragged
     property bool resizing: false
@@ -109,7 +110,19 @@ Item {
     readonly property real dispHeight: bodyHeight * zoomScale
     // A gadget expanding its content can reserve its final height once.
     property real layoutBodyHeight: bodyHeight
-    readonly property real stripWidth: 19 * u
+    property int sizeAnimDuration: 180   // ms for a body size change (collapse, expand); 0 turns it off
+    Behavior on bodyWidth {
+        enabled: !frame.resizing && frame.sizeAnimDuration > 0
+        NumberAnimation { duration: frame.sizeAnimDuration; easing.type: Easing.InOutCubic }
+    }
+    Behavior on bodyHeight {
+        enabled: !frame.resizing && frame.sizeAnimDuration > 0
+        NumberAnimation { duration: frame.sizeAnimDuration; easing.type: Easing.InOutCubic }
+    }
+    // the toolbar strip follows the card's scale, clamped so it stays tappable
+    readonly property real stripScale: fixedDesign ? Math.max(0.6, Math.min(1, scaleNow))
+        : zoomable ? Math.max(0.6, Math.min(1, zoomScale)) : 1
+    readonly property real stripWidth: 19 * u * stripScale
     readonly property bool hovered: hover.hovered || moving || dragging || resizing
     readonly property bool dragging: menuArea.moveDrag || gripArea.drag
     property bool moving: false
@@ -376,6 +389,7 @@ Item {
         property int ex: 0       // -1 left, 1 right, 0 not pulled sideways
         property int ey: 0       // -1 top, 1 bottom, 0 not pulled up or down
         property point start
+        property bool dragged: false   // the resize actually started (the pointer passed the drag distance)
         visible: frame.canResize
         enabled: frame.canResize
         hoverEnabled: true
@@ -384,16 +398,31 @@ Item {
                                           : (ex !== 0 ? Qt.SizeHorCursor : Qt.SizeVerCursor)
         onPressed: mouse => {
             start = mapToItem(null, mouse.x, mouse.y);
-            frame.beginResize();
+            dragged = false;
         }
         onPositionChanged: mouse => {
-            if (!pressed || !frame.resizing)
+            if (!pressed)
                 return;
             const p = mapToItem(null, mouse.x, mouse.y);
+            if (!dragged) {
+                // a click that never became a drag belongs to the gadget below the grip
+                if (Math.abs(p.x - start.x) + Math.abs(p.y - start.y) < Qt.styleHints.startDragDistance)
+                    return;
+                if (!frame.beginResize())
+                    return;
+                dragged = true;
+            }
             frame.resizeBy(eg.ex, eg.ey, p.x - start.x, p.y - start.y);
         }
-        onReleased: frame.endResize(true)
-        onCanceled: frame.endResize(false)
+        onReleased: mouse => {
+            if (dragged) {
+                frame.endResize(true);
+            } else {
+                const f = eg.mapToItem(frame, mouse.x, mouse.y);
+                frame.edgeGripClicked(f.x, f.y);
+            }
+        }
+        onCanceled: if (dragged) frame.endResize(false)
     }
     EdgeGrip {
         ex: -1
@@ -438,12 +467,13 @@ Item {
             model: [[8, 0], [4, 4], [8, 4], [0, 8], [4, 8], [8, 8]]
             Item {
                 required property var modelData
-                x: (modelData[0] + 2) * frame.u
-                y: (modelData[1] + 2) * frame.u
+                // scaled with the strip: at a small card size the dots pull in from the corner
+                x: (modelData[0] + 2) * frame.u * frame.stripScale
+                y: (modelData[1] + 2) * frame.u * frame.stripScale
                 opacity: frame.hovered ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: Kirigami.Units.longDuration } }
-                Rectangle { x: frame.u; y: frame.u; width: 2 * frame.u; height: width; color: "#a0000000" }
-                Rectangle { width: 2 * frame.u; height: width; color: "#e0ffffff" }
+                Rectangle { x: frame.u * frame.stripScale; y: frame.u * frame.stripScale; width: 2 * frame.u * frame.stripScale; height: width; color: "#a0000000" }
+                Rectangle { width: 2 * frame.u * frame.stripScale; height: width; color: "#e0ffffff" }
             }
         }
     }
@@ -483,7 +513,9 @@ Item {
     Rectangle {
         id: strip
         x: frame.dispWidth + 3 * frame.u
-        width: frame.stripWidth
+        width: 19 * frame.u
+        scale: frame.stripScale
+        transformOrigin: Item.TopLeft
         height: column.implicitHeight + 2 * frame.u
         radius: 3 * frame.u
         opacity: frame.hovered ? 1 : 0

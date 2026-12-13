@@ -1,0 +1,90 @@
+#!/usr/bin/python -I
+# SPDX-License-Identifier: MIT
+"""Exit 0 only after terminating the clicked, unresponsive Wayland client."""
+import os
+import signal
+import sys
+import tempfile
+import uuid
+from pathlib import Path
+
+from gi.repository import Gio, GLib
+
+
+def close_hung(window):
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+    flags = Gio.DBusCallFlags.NO_AUTO_START
+
+    def call(dest, path, interface, method, args=None):
+        return bus.call_sync(dest, path, interface, method, args, None, flags, 500, None).unpack()
+
+    dbus = "org.freedesktop.DBus"
+    owner, = call(dbus, "/org/freedesktop/DBus", dbus, "GetNameOwner",
+                  GLib.Variant("(s)", ("org.kde.KWin",)))
+    info, = call(owner, "/KWin", "org.kde.KWin", "getWindowInfo", GLib.Variant("(s)", (window,)))
+    pid = info.get("pid", 0)
+    if pid <= 1 or info.get("uuid") != window or not info.get("localhost"):
+        return False
+
+    # Never signal the whole app unit. Pin the process before rechecking the
+    # window in KWin, since task model PIDs are hints and PIDs can be reused.
+    fd = os.pidfd_open(pid)
+    try:
+        proc = Path("/proc") / str(pid)
+        if proc.stat().st_uid != os.getuid() or (proc / "comm").read_text().strip() in (
+                "kwin_wayland", "kwin_x11", "plasmashell", "Xwayland"):
+            return False
+        if not confirmed(bus, call, owner, window, pid):
+            return False
+        signal.pidfd_send_signal(fd, signal.SIGKILL)
+        return True
+    finally:
+        os.close(fd)
+
+
+def confirmed(bus, call, owner, window, pid):
+    # getWindowInfo omits Window.unresponsive. Read it once, on demand.
+    loop = GLib.MainLoop()
+    result = False
+    interface = "org.win7nux.HungCheck"
+    xml = f'<node><interface name="{interface}"><method name="Report"><arg type="b" direction="in"/></method></interface></node>'
+
+    def report(conn, sender, path, iface, method, params, invocation):
+        nonlocal result
+        invocation.return_value(None)
+        if sender == owner:
+            result, = params.unpack()
+            loop.quit()
+
+    bus.register_object("/Check", Gio.DBusNodeInfo.new_for_xml(xml).interfaces[0], report)
+    source = f"""
+        var windows = workspace.windowList();
+        var target = windows.find(w => String(w.internalId) === "{window}" && w.pid === {pid});
+        var hung = !!target && target.normalWindow && target.unresponsive === true
+            && String(target).includes("XdgToplevelWindow")
+            && !windows.some(w => w.pid === target.pid && w.normalWindow && !w.unresponsive);
+        callDBus("{bus.get_unique_name()}", "/Check", "{interface}", "Report", hung);
+    """
+    name = "win7nux-check-" + uuid.uuid4().hex
+    scripting = "org.kde.kwin.Scripting"
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".js") as script:
+        script.write(source)
+        script.flush()
+        index, = call(owner, "/Scripting", scripting, "loadScript",
+                      GLib.Variant("(ss)", (script.name, name)))
+        if index < 0:
+            return False
+        try:
+            call(owner, f"/Scripting/Script{index}", "org.kde.kwin.Script", "run")
+            GLib.timeout_add(500, loop.quit)
+            loop.run()
+        finally:
+            call(owner, "/Scripting", scripting, "unloadScript", GLib.Variant("(s)", (name,)))
+    return result
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(0 if close_hung("{" + str(uuid.UUID(sys.argv[1])) + "}") else 1)
+    except (IndexError, ValueError, OSError, GLib.Error):
+        sys.exit(1)

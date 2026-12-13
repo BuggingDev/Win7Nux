@@ -1,0 +1,34 @@
+--- a/kdecoration/smodbutton.cpp
++++ b/kdecoration/smodbutton.cpp
+@@ -163,6 +163,13 @@
+     return nullptr;
+ }
+ 
++// Add room below the buttons without moving their shared horizontal edges.
++static int extraHitHeight(KDecoration3::DecorationButtonType type)
++{
++    using Type = KDecoration3::DecorationButtonType;
++    return type == Type::Minimize || type == Type::Maximize || type == Type::Close ? 3 : 0;
++}
++
+ void Button::paint(QPainter *painter, const QRectF &repaintRegion)
+ {
+     Q_UNUSED(repaintRegion)
+@@ -178,7 +185,7 @@
+     painter->save();
+     painter->scale(1.0 / scale, 1.0 / scale);
+ 
+-    QRectF g = geometry();
++    QRectF g = geometry().adjusted(0, 0, 0, -extraHitHeight(type()));
+ 
+     if (m_offset < 0) {
+         g.adjust(0, 0, m_offset, 0);
+@@ -419,7 +426,7 @@
+         buttonRect.adjust(0, 0, 1, 0);
+     }
+ 
+-    setGeometry(buttonRect);
++    setGeometry(buttonRect.adjusted(0, 0, 0, extraHitHeight(type())));
+ }
+ 
+ void Button::scheduleGeometryUpdate()

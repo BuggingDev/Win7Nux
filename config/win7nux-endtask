@@ -2,8 +2,7 @@
 # win7nux-endtask [--kill] PID...
 # "End task" of the taskbar menu (SevenTasks, config/seventasks/10-jump-list.patch),
 # like Windows 11: SIGTERM, then SIGKILL after about 3 s for whatever is still alive.
-# --kill: SIGKILL at once, no wait (middle click on a taskbar button,
-# config/seventasks/20-middle-click-kill.patch).
+# --kill: explicit command-line request only. Task buttons never use it.
 # Plasma 6 starts apps in their own systemd user unit (app-*.scope / app-*.service),
 # so the whole unit is ended and helper processes go too. Without such a unit the
 # PID and its child processes are ended. Only the caller's own processes, never

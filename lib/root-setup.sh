@@ -50,6 +50,7 @@ do_files() {
     install_config "$repo"
     install -m 755 "$repo/config/win7nux-app" /usr/local/bin/win7nux-app
     install -m 755 "$repo/config/win7nux-endtask" /usr/local/bin/win7nux-endtask
+    install -m 755 "$repo/config/win7nux-close-hung" /usr/local/bin/win7nux-close-hung
 
     # Windows 7 style "Command Prompt" (Konsole profile + menu entry)
     install -d -m 755 /usr/local/share/konsole /usr/local/share/applications /usr/local/share/win7nux
@@ -221,6 +222,10 @@ install_keys_script() { # repo
         install -m 644 "$1/config/kwin/$name/metadata.json" "$d/"
         install -m 644 "$1/config/kwin/$name/contents/code/main.js" "$d/contents/code/"
     done
+    d=/usr/local/share/kwin/scripts/win7nux-snap
+    install -d -m 755 "$d/contents/ui"
+    install -m 644 "$1/config/kwin/win7nux-snap/metadata.json" "$d/"
+    install -m 644 "$1/config/kwin/win7nux-snap/contents/ui/"{main.qml,layouts.js} "$d/contents/ui/"
 }
 
 # Taskbar widgets of Win7Nux's own (config/plasmoids): the virtual desktop dots

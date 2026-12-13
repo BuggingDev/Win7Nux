@@ -92,9 +92,9 @@ Arch's `makepkg` if a package comes from the AUR.
 - **Taskbar menu:** right-clicking a taskbar button opens the Windows 7 jump list, as plain as Windows
   11's: Tasks (the app's own actions), the app's name, Pin to/Unpin from taskbar, End task (ends the
   app with its helper processes) and Close window.
-- **Middle click = force kill:** middle-clicking a running app's taskbar button kills it at once, with
-  its helper processes (a grouped button: every app in the group). Unsaved work is lost without a
-  prompt. On a pinned app that isn't running, middle click works as before.
+- **Middle click** immediately ends a single native Wayland app marked unresponsive by KWin.
+  A responsive window sharing its process blocks forced termination. Groups and other tasks
+  follow the SevenTasks setting (new instance by default). Unsaved changes can be lost.
 - **Volume:** clicking the volume icon on the taskbar lists every application with its own slider, as
   Windows 11 does, drawn with Windows 7's slider, level meter and mute buttons. The sections are named
   as in Windows 7's Volume Mixer: Device, Applications, System Sounds. There are no microphone
@@ -117,6 +117,13 @@ Arch's `makepkg` if a package comes from the AUR.
   Options > Appearance has color presets with a preview, album cover sizes and track text
   alignment. The Lyrics page sets the lyrics pane height.
   [Build a widget from the Win7Nux starter](docs/widgets.md#write-a-widget).
+- **Win+Z** or the split-window button beside the tray opens five layouts.
+  Select a layout with 1–5, adjust the divider and pick the other windows
+  from previews. Esc cancels before placement. Resize a shared edge to
+  adjust the group. A single task's menu can restore its group.
+  To place just the front window, choose a numbered zone in the dropdown.
+  Reopen the picker on the same screen and desktop to restore a group,
+  including minimized windows. Groups expire when a member closes or you sign out.
 - **Keyboard shortcuts:** Windows 7's. Win+Up maximizes, Win+Down restores or minimizes, Win+Shift+Up
   stretches the window to the screen's height, Win+Shift+Left/Right moves it to the other monitor.
   Win+M minimizes all windows (Win+Shift+M brings them back), Win+D shows the desktop, Win+Home (Aero

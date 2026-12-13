@@ -1,0 +1,13 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Id": "win7nux-snap",
+        "Name": "Win7Nux Snap Layouts",
+        "Description": "Arrange windows and restore window groups on the current desktop",
+        "License": "MIT",
+        "EnabledByDefault": false,
+        "Icon": "view-grid"
+    },
+    "X-Plasma-API": "declarativescript",
+    "X-Plasma-MainScript": "ui/main.qml"
+}

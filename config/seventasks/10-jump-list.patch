@@ -209,10 +209,24 @@ diff -ruN a/contents/ui/TasksMenu.qml b/contents/ui/TasksMenu.qml
                  icon: "window-unpin"
                  onClicked: {
                      delayedMenu(150, function() {
-@@ -529,6 +434,18 @@
+@@ -529,6 +434,32 @@
                  }
              }
  
++            TasksMenuItemWrapper {
++                visible: visualParent && get(atm.IsLauncher) !== true && get(atm.IsStartup) !== true
++                text: w7n("Restore snap group", "Pencere grubunu geri getir")
++                icon: "view-grid"
++                onClicked: {
++                    if (get(atm.IsGroupParent)) {
++                        menu_executable.exec("busctl --user call org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component invokeShortcut s 'Win7Nux Snap Layouts'")
++                    } else {
++                        tasksModel.requestActivate(modelIndex)
++                        menu_executable.exec("busctl --user call org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component invokeShortcut s 'Win7Nux Restore Group'")
++                    }
++                }
++            }
++
 +            // Win7Nux: Windows 11 "End task": TERM, KILL after 3 s, whole app unit
 +            TasksMenuItemWrapper {
 +                id: endTaskItem
@@ -228,7 +242,7 @@ diff -ruN a/contents/ui/TasksMenu.qml b/contents/ui/TasksMenu.qml
              TasksMenuItemWrapper {
                  id: closeWindowItem
  
-@@ -536,7 +453,7 @@
+@@ -536,7 +467,7 @@
  
                  enabled: visualParent && get(atm.IsClosable) === true
  

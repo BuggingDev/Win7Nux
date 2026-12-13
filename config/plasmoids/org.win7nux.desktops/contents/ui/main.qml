@@ -8,6 +8,7 @@ import QtQuick.Layouts
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
 import org.kde.taskmanager as TaskManager
+import org.kde.plasma.plasma5support as Plasma5Support
 
 PlasmoidItem {
     id: root
@@ -31,14 +32,22 @@ PlasmoidItem {
 
     preferredRepresentation: fullRepresentation
     Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground
-    Plasmoid.status: shown ? PlasmaCore.Types.ActiveStatus : PlasmaCore.Types.HiddenStatus
+    Plasmoid.status: PlasmaCore.Types.ActiveStatus
+    Plasma5Support.DataSource {
+        id: snap
+        engine: "executable"
+        onNewData: (source, data) => disconnectSource(source)
+    }
+    function layouts() {
+        snap.connectSource("busctl --user call org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component invokeShortcut s 'Win7Nux Snap Layouts'")
+    }
     toolTipMainText: info.desktopNames[current] || ""
     toolTipSubText: turkish
         ? "Masaüstü %1 / %2\nCtrl+Win+Sol/Sağ ile geçiş yap, Ctrl+Win+D ile ekle, Ctrl+Win+F4 ile kapat".arg(current + 1).arg(count)
         : i18n("Desktop %1 of %2\nCtrl+Win+Left/Right switches, Ctrl+Win+D adds one, Ctrl+Win+F4 closes it", current + 1, count)
 
     fullRepresentation: MouseArea {
-        readonly property int length: root.shown ? root.count * root.cell + 4 : 0
+        readonly property int length: 26 + (root.shown ? root.count * root.cell + 4 : 0)
 
         Layout.minimumWidth: root.vertical ? -1 : length
         Layout.preferredWidth: root.vertical ? -1 : length
@@ -46,11 +55,30 @@ PlasmoidItem {
         Layout.minimumHeight: root.vertical ? length : -1
         Layout.preferredHeight: root.vertical ? length : -1
         Layout.maximumHeight: root.vertical ? length : -1
-        visible: root.shown
+        MouseArea {
+            width: root.vertical ? parent.width : 26
+            height: root.vertical ? 26 : parent.height
+            hoverEnabled: true
+            Accessible.role: Accessible.Button
+            Accessible.name: root.turkish ? "Pencere düzenleri (Win+Z)" : "Snap layouts (Win+Z)"
+            Accessible.onPressAction: root.layouts()
+            onClicked: root.layouts()
+            Rectangle {
+                anchors.centerIn: parent
+                width: 18; height: 14; radius: 2
+                color: parent.containsMouse ? "#409be2" : "#77325a80"
+                border.color: "white"
+                Rectangle { x: 9; width: 1; height: parent.height; color: "white" }
+                Rectangle { x: 9; y: 7; width: 9; height: 1; color: "white" }
+            }
+        }
         onWheel: wheel => root.go(root.current + (wheel.angleDelta.y < 0 || wheel.angleDelta.x < 0 ? 1 : -1))
 
         Grid {
+            visible: root.shown
             anchors.centerIn: parent
+            anchors.horizontalCenterOffset: root.vertical ? 0 : 13
+            anchors.verticalCenterOffset: root.vertical ? 13 : 0
             columns: root.vertical ? 1 : root.count
             Repeater {
                 model: root.count

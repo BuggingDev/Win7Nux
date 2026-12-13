@@ -142,8 +142,12 @@ bool match_typo(const char *text, const char *query)
     if (size < 4 || size > 40 || strspn(query, "abcdefghijklmnopqrstuvwxyz0123456789 ") != size)
         return false;
     if (strchr(query, ' '))
-        return strspn(text, "abcdefghijklmnopqrstuvwxyz0123456789 ") == strlen(text) &&
-            one_edit(text, strlen(text), query, size);
+    {
+        size_t length = strlen(text);
+        return length >= size - 1 && length <= size + 1 &&
+            strspn(text, "abcdefghijklmnopqrstuvwxyz0123456789 ") == length &&
+            one_edit(text, length, query, size);
+    }
     for (const char *start = text; *start;)
     {
         if (separator(*start))
@@ -155,7 +159,8 @@ bool match_typo(const char *text, const char *query)
         while (*end && !separator(*end))
             ++end;
         size_t length = (size_t)(end - start);
-        if (strspn(start, "abcdefghijklmnopqrstuvwxyz0123456789") >= length &&
+        if (length >= size - 1 && length <= size + 1 &&
+            strspn(start, "abcdefghijklmnopqrstuvwxyz0123456789") >= length &&
             one_edit(start, length, query, size))
             return true;
         start = end;

@@ -341,7 +341,7 @@ root_part() {
     # the KWin scripts with the Windows 7 window and virtual desktop keys, and the
     # virtual desktop dots of the taskbar (root-setup.sh files)
     rm -rf /usr/local/share/kwin/scripts/win7nux-keys /usr/local/share/kwin/scripts/win7nux-desktops \
-        /usr/local/share/plasma/plasmoids/org.win7nux.desktops
+        /usr/local/share/kwin/scripts/win7nux-snap /usr/local/share/plasma/plasmoids/org.win7nux.desktops
     # the desktop gadgets (root-setup.sh files)
     rm -rf /usr/local/share/plasma/plasmoids/org.win7nux.gadget.*
     # the hidden copies of developer tools' menu entries (root-setup.sh apps)
@@ -354,6 +354,7 @@ root_part() {
     if grep -qs '^Inherits=aero-drop' "$f" && ! pacman -Qo "$f" >/dev/null 2>&1; then rm -f "$f"; fi
     rm -f /usr/local/bin/win7nux /usr/local/bin/win7nux-app
     rm -f /usr/local/bin/win7nux-endtask
+    rm -f /usr/local/bin/win7nux-close-hung
     rm -rf "${W7N_STATE:?}" "${W7N_LOG_DIR:?}" "${W7N_PREFIX:?}"
 }
 

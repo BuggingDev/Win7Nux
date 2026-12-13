@@ -94,10 +94,10 @@ Win7Nux klasöründe PowerShell'den `.\tools\sync-wsl.ps1` çalıştır. Betik v
 - **Görev çubuğu menüsü:** Görev çubuğu düğmesine sağ tıklayınca Windows 7 atlama listesi açılır, Windows 11
   kadar sade: Görevler (uygulamanın kendi eylemleri), uygulamanın adı, Görev çubuğuna sabitle/kaldır,
   Görevi sonlandır (uygulamayı yardımcı süreçleriyle kapatır) ve Pencereyi kapat.
-- **Orta tık = zorla kapat:** Çalışan bir uygulamanın görev çubuğu düğmesine orta tıklayınca uygulama
-  beklemeden, yardımcı süreçleriyle birlikte zorla kapatılır (gruplanmış düğmede gruptaki tüm
-  uygulamalar). Kaydedilmemiş veri sorulmadan gider. Çalışmayan sabitlenmiş düğmede orta tık eskisi
-  gibi çalışır.
+- **Orta tık** KWin’in yanıt vermiyor olarak işaretlediği tekil Wayland uygulamasını
+  hemen sonlandırır. Aynı süreçte yanıt veren başka bir pencere varsa zorla kapatmaz.
+  Gruplarda ve diğer görevlerde SevenTasks ayarı geçerlidir. Varsayılan eylem yeni
+  örnek açar. Zorla kapatma kaydedilmemiş değişiklikleri kaybettirebilir.
 - **Ses:** Görev çubuğundaki ses simgesine tıklayınca Windows 11'deki gibi her uygulama kendi
   kaydırıcısıyla listelenir. Görünüm Windows 7'nin kaydırıcısı, ses düzeyi göstergesi ve sessiz
   düğmeleridir. Bölüm adları Windows 7'nin Ses Düzeyi Karıştırıcısı'ndaki gibidir: Device,
@@ -116,6 +116,13 @@ Win7Nux klasöründe PowerShell'den `.\tools\sync-wsl.ps1` çalıştır. Betik v
   Seçenekler > Görünüm'den bir renk paleti seçip önizleyebilir, kapağı küçültebilir veya yalnızca
   kontrolleri gösterebilirsiniz. Söz panelinin yüksekliği Sözler sekmesinden ayarlanır.
   [Kendi widget'ınızı şablondan oluşturun](docs/widgets.md#kendi-widgetınızı-yazın).
+- **Win+Z** veya görev çubuğunun sağındaki bölmeli pencere düğmesi beş
+  düzen açar. 1–5 ile düzeni seçin, ayırıcıyı ayarlayın ve diğer pencereleri
+  önizlemelerden seçin. Esc yerleştirmeyi iptal eder. Ortak kenarı sürükleyin
+  veya tek pencerenin görev menüsünden grubu geri çağırın. Tek pencere için açılır
+  listeden bölge numarasını seçin. Aynı ekranda ve masaüstünde bir grubu
+  geri getirmek için seçiciyi yeniden açıp grubun adına tıklayın. Pencerelerden
+  biri kapanınca veya oturum sonlanınca grup silinir.
 - **Klavye kısayolları:** Windows 7'ninkiler. Win+Yukarı ekranı kaplatır, Win+Aşağı geri yükler ya da
   simge durumuna küçültür, Win+Shift+Yukarı pencereyi ekranın boyu kadar uzatır, Win+Shift+Sol/Sağ
   diğer ekrana taşır. Win+M hepsini küçültür (Win+Shift+M geri getirir), Win+D masaüstünü gösterir,

@@ -1,0 +1,55 @@
+--- a/contents/ui/GenericItem.qml
++++ b/contents/ui/GenericItem.qml
+@@ -34,7 +34,10 @@
+   id: allItem
+ 
+   width: scrollView.availableWidth - Kirigami.Units.mediumSpacing
+-  height: Kirigami.Units.iconSizes.smallMedium
++  readonly property string fileHint: (model.group && model.description && model.description.startsWith(model.group + " · /")) ? model.description : ""
++  Accessible.name: appname.text
++  Accessible.description: fileHint
++  height: Kirigami.Units.iconSizes.smallMedium + (fileHint ? fileInfo.implicitHeight : 0)
+ 
+   property var itemSection: model.group
+   property bool highlighted: false
+@@ -135,11 +138,23 @@
+     anchors.rightMargin: Kirigami.Units.smallSpacing
+     anchors.leftMargin: Kirigami.Units.smallSpacing
+     anchors.verticalCenter: appicon.verticalCenter
++    anchors.verticalCenterOffset: allItem.fileHint ? -fileInfo.implicitHeight / 2 : 0
++    textFormat: Text.PlainText
+     text: ("name" in model ? model.name : model.display)
+     font.underline: ma.containsMouse
+     elide: Text.ElideRight
+   }
+   
++  PlasmaComponents.Label {
++    id: fileInfo
++    visible: allItem.fileHint.length > 0
++    anchors.left: appname.left
++    anchors.right: appname.right
++    anchors.top: appname.bottom
++    text: allItem.fileHint
++    textFormat: Text.PlainText
++    elide: Text.ElideMiddle
++  }
+   KickoffHighlight {
+     id: rectFill
+     anchors.fill: parent
+@@ -162,7 +177,7 @@
+       fill: parent
+     }
+ 
+-    active: appname.truncated
++    active: appname.truncated || fileInfo.truncated
+     interactive: false
+     location: {
+       var result = PlasmaCore.Types.Floating;
+@@ -171,6 +186,7 @@
+     }
+ 
+     mainText: appname.text
++    subText: allItem.fileHint
+   }
+   MouseArea {
+       id: ma

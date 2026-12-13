@@ -147,6 +147,7 @@ fi
 # too (the running kglobalaccel would otherwise overwrite the file).
 # The behaviours KWin lacks come from Win7Nux's KWin script.
 kw --file kwinrc --group Plugins --key win7nux-keysEnabled true
+kw --file kwinrc --group Plugins --key win7nux-snapEnabled true
 # Windows 10's virtual desktops: Ctrl+Win+D adds one, Ctrl+Win+F4 closes it
 # (Win7Nux's KWin script), Ctrl+Win+Left/Right go to the next one and, as in
 # Windows, stop at the first and the last

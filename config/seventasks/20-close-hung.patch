@@ -1,0 +1,66 @@
+--- a/contents/ui/Task.qml
++++ b/contents/ui/Task.qml
+@@ -629,22 +629,51 @@
+         }
+     }
+ 
++    // Resolve the same window again after the asynchronous KWin check.
++    property string pendingMiddleClick: ""
++    function hungCheckCommand() {
++        if (!model.IsWindow || model.IsGroupParent || model.IsStartup || model.IsLauncher
++                || !model.WinIdList || model.WinIdList.length !== 1) return "";
++        const id = String(model.WinIdList[0]).replace(/[{}]/g, "");
++        return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
++            ? "/usr/local/bin/win7nux-close-hung " + id : "";
++    }
++    Connections {
++        target: menu_executable
++        enabled: task.pendingMiddleClick !== ""
++        function onExited(cmd, exitCode, exitStatus, stdout, stderr) {
++            if (cmd !== task.pendingMiddleClick) return;
++            task.pendingMiddleClick = "";
++            if ((exitCode !== 0 || exitStatus !== 0) && task.hungCheckCommand() === cmd)
++                task.configuredMiddleClick();
++        }
++    }
++    function configuredMiddleClick() {
++        if (Plasmoid.configuration.middleClickAction === TaskManagerApplet.Backend.NewInstance) {
++            tasksModel.requestNewInstance(modelIndex());
++            containerRect.loadingNewInstance = true;
++        } else if (Plasmoid.configuration.middleClickAction === TaskManagerApplet.Backend.Close) {
++            tasksRoot.taskClosedWithMouseMiddleButton = model.WinIdList.slice()
++            tasksModel.requestClose(modelIndex());
++        } else if (Plasmoid.configuration.middleClickAction === TaskManagerApplet.Backend.ToggleMinimized) {
++            tasksModel.requestToggleMinimized(modelIndex());
++        } else if (Plasmoid.configuration.middleClickAction === TaskManagerApplet.Backend.ToggleGrouping) {
++            tasksModel.requestToggleGrouping(modelIndex());
++        } else if (Plasmoid.configuration.middleClickAction === TaskManagerApplet.Backend.BringToCurrentDesktop) {
++            tasksModel.requestVirtualDesktops(modelIndex(), [virtualDesktopInfo.currentDesktop]);
++        }
++    }
++
+     TapHandler {
+         acceptedButtons: Qt.MiddleButton | Qt.BackButton | Qt.ForwardButton
+         onTapped: (eventPoint, button) => {
+                       if (button === Qt.MiddleButton) {
+-                          if (Plasmoid.configuration.middleClickAction === TaskManagerApplet.Backend.NewInstance) {
+-                              tasksModel.requestNewInstance(modelIndex());
+-                              containerRect.loadingNewInstance = true;
+-                          } else if (Plasmoid.configuration.middleClickAction === TaskManagerApplet.Backend.Close) {
+-                              tasksRoot.taskClosedWithMouseMiddleButton = model.WinIdList.slice()
+-                              tasksModel.requestClose(modelIndex());
+-                          } else if (Plasmoid.configuration.middleClickAction === TaskManagerApplet.Backend.ToggleMinimized) {
+-                              tasksModel.requestToggleMinimized(modelIndex());
+-                          } else if (Plasmoid.configuration.middleClickAction === TaskManagerApplet.Backend.ToggleGrouping) {
+-                              tasksModel.requestToggleGrouping(modelIndex());
+-                          } else if (Plasmoid.configuration.middleClickAction === TaskManagerApplet.Backend.BringToCurrentDesktop) {
+-                              tasksModel.requestVirtualDesktops(modelIndex(), [virtualDesktopInfo.currentDesktop]);
++                          if (task.pendingMiddleClick) return;
++                          const cmd = task.hungCheckCommand();
++                          if (!cmd) task.configuredMiddleClick();
++                          else {
++                              task.pendingMiddleClick = cmd;
++                              menu_executable.exec(cmd);
+                           }
+                       } else if (button === Qt.BackButton || button === Qt.ForwardButton) {
+                           const playerData = mpris2Source.playerForLauncherUrl(model.LauncherUrlWithoutIcon, model.AppPid);

@@ -169,6 +169,7 @@ build_commit() { # name commit "extra cmake options" clean(0|1)
     run git -C "$dir" checkout -q --force --detach "$commit" || return 1
     run git -C "$dir" clean -qfdx
     if [ "$name" = smod ]; then
+        run git -C "$dir" apply "$W7N_PREFIX/config/smod/10-caption-hit-area.patch" || return 1
         # Start the caption icon at the 8px frame edge, without Aero's 2px inset.
         run sed -i '/^\[FrameLeft\]$/,/^\[/s/^inset=2$/inset=0/' "$dir/theme/decoration/sizingmargins" || return 1
     elif [ "$name" = linux-explorer ]; then
@@ -511,7 +512,7 @@ save_generation() {
     SNAPSHOT=$(mktemp -d "$W7N_STATE/.generation.XXXXXX")
     mkdir "$SNAPSHOT/state"
     cp -a --reflink=auto "$STG" "$SNAPSHOT/stage"
-    for file in branch fingerprint revision last-build explorer-patch; do
+    for file in branch fingerprint revision last-build explorer-patch smod-patch; do
         if [ -f "$ST/$file" ]; then cp -a "$ST/$file" "$SNAPSHOT/state/"; fi
     done
     for entry in "${ATP_COMPONENTS[@]}"; do
@@ -562,7 +563,7 @@ restore_generation() {
         done
         update_manifest "$name"
     done
-    for file in branch fingerprint revision last-build explorer-patch; do
+    for file in branch fingerprint revision last-build explorer-patch smod-patch; do
         if [ -f "$previous/state/$file" ]; then cp -a "$previous/state/$file" "$ST/"; fi
     done
     publish_aero_session || return 1
@@ -759,7 +760,10 @@ for entry in "${ATP_COMPONENTS[@]}"; do
     [ "$tip" = "$cur" ] || need=1
     [ "$abi_changed" = 1 ] && need=1
     [ "$MODE" = --force ] && need=1
-    if [ "$name" = linux-explorer ]; then
+    if [ "$name" = smod ]; then
+        smod_patch=$(sha256sum "$W7N_PREFIX/config/smod/10-caption-hit-area.patch" | cut -d' ' -f1)
+        [ "$smod_patch" = "$(cat "$ST/smod-patch" 2>/dev/null || true)" ] || need=1
+    elif [ "$name" = linux-explorer ]; then
         explorer_patch=$(sha256sum "$W7N_PREFIX/config/explorer/10-win7nux-center.patch" | cut -d' ' -f1)
         [ "$explorer_patch" = "$(cat "$ST/explorer-patch" 2>/dev/null || true)" ] || need=1
     fi
@@ -801,6 +805,7 @@ for entry in "${ATP_COMPONENTS[@]}"; do
         update_manifest "$name"
         echo "$tip" >"$ST/$name.commit"
         echo "$FP" >"$ST/$name.fp"
+        if [ "$name" = smod ]; then echo "$smod_patch" >"$ST/smod-patch"; fi
         if [ "$name" = linux-explorer ]; then echo "$explorer_patch" >"$ST/explorer-patch"; fi
         [ "$name" = aeroshell-workspace ] && run update-mime-database /usr/share/mime
         [ "$name" = aerothemeplasma-icons ] && SYNCED_ICONS=1

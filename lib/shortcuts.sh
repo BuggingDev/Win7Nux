@@ -11,6 +11,7 @@
 # Entries with keys "none" free a KDE key Windows 7 uses otherwise; they are
 # applied first so the keys are free for the entries after them.
 W7N_SHORTCUTS=(
+    "kwin|Win7Nux Snap Layouts|Meta+Z|Snap layouts and groups"
     # Alt+Tab: Aero thumbnails; Win+Tab: Flip 3D (Windows 7)
     "kwin|Walk Through Windows|Alt+Tab|Walk Through Windows"
     "kwin|Walk Through Windows (Reverse)|Alt+Shift+Tab|Walk Through Windows (Reverse)"

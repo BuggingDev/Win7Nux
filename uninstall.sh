@@ -59,6 +59,10 @@ main() {
         [ -f "$b/gtkrc-2.0" ] && cp -a "$b/gtkrc-2.0" "$HOME/.gtkrc-2.0"
         info "$(t 'previous KDE/GTK settings restored' 'önceki KDE/GTK ayarları geri yüklendi')"
     fi
+    if [ -s "$sdir/button-layout.prev" ] &&
+        [ "$(gsettings get org.gnome.desktop.wm.preferences button-layout 2>/dev/null)" = "'appmenu:minimize,maximize,close'" ]; then
+        gsettings set org.gnome.desktop.wm.preferences button-layout "$(cat "$sdir/button-layout.prev")" || true
+    fi
     # Folders open in the program that opened them before Win7Nux
     local mime=(--file mimeapps.list --group "Default Applications" --key inode/directory) prev
     if [ "$(kreadconfig6 "${mime[@]}" 2>/dev/null)" = linux-explorer.desktop ]; then

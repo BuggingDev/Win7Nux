@@ -134,10 +134,12 @@ kw --file kwinrc --group Compositing --key AllowTearing true
 # Aero Glass Blur draws the glass behind the browser frame (lib/waterfox.sh)
 # only for the windows in its Firefox list (default "firefox"). On Wayland KWin
 # names Waterfox's window after its executable, waterfox-bin; on X11 it is waterfox.
-blurff=$(kreadconfig6 --file kwinrc --group Effect-aeroglassblur --key BlurFirefox --default firefox 2>/dev/null)
-kw --file kwinrc --group Effect-aeroglassblur --key BlurFirefox \
-    "$(printf '%s\n' "${blurff:-firefox}" waterfox-bin waterfox waterfox-default | awk 'NF && !seen[$0]++')"
-busctl --user call org.kde.KWin /Effects org.kde.kwin.Effects reconfigureEffect s aeroglassblur >/dev/null 2>&1 || true
+if [ ! -e "$STATE_DIR/waterfox.off" ]; then
+    blurff=$(kreadconfig6 --file kwinrc --group Effect-aeroglassblur --key BlurFirefox --default firefox 2>/dev/null)
+    kw --file kwinrc --group Effect-aeroglassblur --key BlurFirefox \
+        "$(printf '%s\n' "${blurff:-firefox}" waterfox-bin waterfox waterfox-default | awk 'NF && !seen[$0]++')"
+    busctl --user call org.kde.KWin /Effects org.kde.kwin.Effects reconfigureEffect s aeroglassblur >/dev/null 2>&1 || true
+fi
 
 # Windows 7 keyboard shortcuts (Win+Tab = Flip 3D, Win+Up/Down, Win+M, ...):
 # all of them are in lib/shortcuts.sh, with what Windows 7 did. Written to
@@ -219,6 +221,7 @@ set_gtkrc2 gtk-font-name '"Segoe UI 9"'
 XS=$CFG/xsettingsd/xsettingsd.conf
 if [ -f "$XS" ]; then
     set_xs() { if grep -q "^$1 " "$XS"; then sed -i "s|^$1 .*|$1 $2|" "$XS"; else echo "$1 $2" >>"$XS"; fi; }
+    set_xs Gtk/DecorationLayout '"icon:minimize,maximize,close"'
     set_xs Net/ThemeName "\"$GTK_THEME_NAME\""
     set_xs Net/IconThemeName '"Windows 7 Aero"'
     set_xs Gtk/CursorThemeName '"aero-drop"'
@@ -234,6 +237,14 @@ if command -v gsettings >/dev/null 2>&1 && grep -qx org.gnome.desktop.interface 
     gs cursor-size 32
     gs font-name "Segoe UI 9"
     gs color-scheme default
+fi
+
+# On Wayland GTK reads the window controls from GSettings before settings.ini.
+if previous=$(gsettings get org.gnome.desktop.wm.preferences button-layout 2>/dev/null); then
+    if [ ! -f "$STATE_DIR/button-layout.prev" ]; then
+        printf '%s\n' "$previous" >"$STATE_DIR/button-layout.prev"
+    fi
+    gsettings set org.gnome.desktop.wm.preferences button-layout 'appmenu:minimize,maximize,close' || true
 fi
 
 # ------------------------------------------------------------ profile

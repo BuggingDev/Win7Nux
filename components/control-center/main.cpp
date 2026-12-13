@@ -17,6 +17,7 @@
 #include <QLocale>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QProcess>
 #include <QPushButton>
 #include <QTimer>
@@ -221,22 +222,36 @@ int main(int argc, char **argv)
     outer->addWidget(footer);
 
     auto *statusProcess = new QProcess(&window);
-    QObject::connect(statusProcess, &QProcess::stateChanged, &window, [=](QProcess::ProcessState state) {
+    // QPointer guards: closing the window destroys the widgets while a
+    // child QProcess destructor still delivers stateChanged/finished on
+    // its way out, and the slots must not touch the dead widgets then.
+    QObject::connect(statusProcess, &QProcess::stateChanged, &window,
+                     [refresh=QPointer(refresh), copy=QPointer(copy), status=QPointer(status)](QProcess::ProcessState state) {
+        if (!refresh || !copy || !status)
+            return;
         const bool idle = state == QProcess::NotRunning;
         refresh->setEnabled(idle);
         copy->setEnabled(idle && !status->toPlainText().isEmpty());
     });
-    QObject::connect(status, &QPlainTextEdit::textChanged, &window, [=] {
+    QObject::connect(status, &QPlainTextEdit::textChanged, &window,
+                     [copy=QPointer(copy), status=QPointer(status), statusProcess] {
+        if (!copy || !status)
+            return;
         copy->setEnabled(statusProcess->state() == QProcess::NotRunning && !status->toPlainText().isEmpty());
     });
-    QObject::connect(statusProcess, &QProcess::finished, &window, [=](int code, QProcess::ExitStatus exit) {
+    QObject::connect(statusProcess, &QProcess::finished, &window,
+                     [status=QPointer(status), statusProcess](int code, QProcess::ExitStatus exit) {
+        if (!status)
+            return;
         if (code == 0 && exit == QProcess::NormalExit)
             showStatus(status, QString::fromUtf8(statusProcess->readAllStandardOutput()).trimmed());
         else
             status->setPlainText(QString::fromUtf8(statusProcess->readAllStandardError()).trimmed());
     });
-    QObject::connect(statusProcess, &QProcess::errorOccurred, &window, [=] {
-        status->setPlainText(statusProcess->errorString());
+    QObject::connect(statusProcess, &QProcess::errorOccurred, &window,
+                     [status=QPointer(status), statusProcess] {
+        if (status)
+            status->setPlainText(statusProcess->errorString());
     });
     const auto refreshStatus = [=] {
         if (statusProcess->state() == QProcess::NotRunning)
@@ -248,7 +263,10 @@ int main(int argc, char **argv)
     QObject::connect(profile, &QComboBox::currentIndexChanged, apply, [=](int index) {
         apply->setEnabled(index >= 0 && profileProcess->state() == QProcess::NotRunning);
     });
-    QObject::connect(profileProcess, &QProcess::finished, &window, [=, &window](int code, QProcess::ExitStatus) {
+    QObject::connect(profileProcess, &QProcess::finished, &window,
+                     [apply=QPointer(apply), profileProcess, statusProcess, refreshStatus, &window](int code, QProcess::ExitStatus) {
+        if (!apply)
+            return;
         apply->setEnabled(true);
         if (code != 0)
             QMessageBox::warning(&window, QStringLiteral("Win7Nux"),
@@ -259,9 +277,12 @@ int main(int argc, char **argv)
         else
             QObject::connect(statusProcess, &QProcess::finished, &window, refreshStatus, Qt::SingleShotConnection);
     });
-    QObject::connect(profileProcess, &QProcess::errorOccurred, &window, [=] {
-        apply->setEnabled(true);
-        status->setPlainText(profileProcess->errorString());
+    QObject::connect(profileProcess, &QProcess::errorOccurred, &window,
+                     [apply=QPointer(apply), status=QPointer(status), profileProcess] {
+        if (apply)
+            apply->setEnabled(true);
+        if (status)
+            status->setPlainText(profileProcess->errorString());
     });
     QObject::connect(apply, &QPushButton::clicked, &window, [=] {
         apply->setEnabled(false);
@@ -271,11 +292,15 @@ int main(int argc, char **argv)
     QObject::connect(importButton, &QPushButton::clicked, &window, [&window, gadgetBox] { chooseBackup(&window, gadgetBox, true); });
 
     auto *currentProfile = new QProcess(&window);
-    const auto profileUnavailable = [=] {
-        profile->setPlaceholderText(text("Choose a profile", "Profil seçin"));
+    const auto profileUnavailable = [profile=QPointer(profile)] {
+        if (profile)
+            profile->setPlaceholderText(text("Choose a profile", "Profil seçin"));
     };
     QObject::connect(currentProfile, &QProcess::errorOccurred, &window, profileUnavailable);
-    QObject::connect(currentProfile, &QProcess::finished, &window, [=](int code, QProcess::ExitStatus exit) {
+    QObject::connect(currentProfile, &QProcess::finished, &window,
+                     [profile=QPointer<QComboBox>(profile), currentProfile, profileUnavailable](int code, QProcess::ExitStatus exit) {
+        if (!profile)
+            return;
         // A user's choice while the query was running takes precedence.
         if (profile->currentIndex() >= 0)
             return;
@@ -289,7 +314,25 @@ int main(int argc, char **argv)
     window.show();
     currentProfile->start(QStringLiteral("win7nux"), {QStringLiteral("profile")});
     refreshStatus();
-    if (app.arguments().contains(QStringLiteral("--check")))
-        QTimer::singleShot(100, &app, &QApplication::quit);
+    if (app.arguments().contains(QStringLiteral("--check"))) {
+        // Quit only once the queries have finished (and always quit in the
+        // end): destroying the window over still-running QProcess children
+        // races their signal delivery against widget destruction.
+        const auto quitWhenIdle = [&app, statusProcess, profileProcess, currentProfile] {
+            if (statusProcess->state() == QProcess::NotRunning
+                && profileProcess->state() == QProcess::NotRunning
+                && currentProfile->state() == QProcess::NotRunning)
+                app.quit();
+        };
+        for (const QProcess *process : {statusProcess, profileProcess, currentProfile}) {
+            QObject::connect(process, &QProcess::stateChanged, &window,
+                    [quitWhenIdle](QProcess::ProcessState state) {
+                if (state == QProcess::NotRunning)
+                    quitWhenIdle();
+            });
+        }
+        QTimer::singleShot(15000, &app, &QApplication::quit);
+        quitWhenIdle();
+    }
     return app.exec();
 }

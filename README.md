@@ -176,6 +176,12 @@ the game runs and restores the system afterwards. MangoHud is optional (`sudo pa
 with it installed, `mangohud gamemoderun %command%` adds the overlay.
 Several games at once is fine; GameMode counts them. Nothing here overclocks the GPU.
 
+You do not have to set launch options at all: `win7nux game install` also enables a small watcher
+service that notices Steam and Proton games as they start and registers them with GameMode, then
+unregisters them when they exit (`win7nux game auto off` stops the watcher). The session environment
+is sized once at install — large shader caches that drivers stop pruning, `PROTON_USE_NTSYNC=1` —
+and the `ntsync` kernel module is loaded at boot where the kernel has it (6.14+).
+
 Full screen games may tear (lowest latency, VRR friendly). The Aero effects only work on desktop
 windows.
 

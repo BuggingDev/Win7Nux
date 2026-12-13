@@ -98,8 +98,27 @@ install_game_tuning() {
     local repo=$1
     install -D -m 644 "$repo/config/game/sysctl.conf" /etc/sysctl.d/99-win7nux-game.conf
     install -D -m 644 "$repo/config/game/limits.conf" /etc/security/limits.d/99-win7nux-game.conf
+    install -D -m 644 "$repo/config/game/environment.conf" /etc/environment.d/99-win7nux-gaming.conf
+    install -D -m 644 "$repo/config/game/ntsync-modules.conf" /etc/modules-load.d/win7nux-ntsync.conf
+    install -D -m 644 "$repo/config/game/io-sched.rules" /etc/udev/rules.d/99-win7nux-io-sched.rules
+    udevadm control --reload-rules >/dev/null 2>&1 || true
     if [ ! -e /etc/gamemode.ini ]; then
         install -D -m 644 "$repo/config/game/gamemode.ini" /etc/gamemode.ini
+    fi
+    # The automatic game watcher is a small compiled binary: GameMode's
+    # supervisor whitelist matches on the executable name, so a script
+    # interpreter there would whitelist every script on the system.
+    if command -v cc >/dev/null 2>&1 && pkg-config --exists gio-unix-2.0 2>/dev/null; then
+        if cc -O2 -o /usr/local/bin/win7nux-gamedetect.new \
+            "$repo/components/game-watch/main.c" $(pkg-config --cflags --libs gio-unix-2.0) 2>/dev/null; then
+            install -m 755 /usr/local/bin/win7nux-gamedetect.new /usr/local/bin/win7nux-gamedetect
+            rm -f /usr/local/bin/win7nux-gamedetect.new
+        else
+            warn "win7nux-gamedetect did not compile; automatic game detection is unavailable"
+            rm -f /usr/local/bin/win7nux-gamedetect.new
+        fi
+    else
+        warn "gcc/glib development files missing; automatic game detection is unavailable"
     fi
 }
 

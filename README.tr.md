@@ -179,6 +179,12 @@ Steam'de oyunları `gamemoderun %command%` ile başlat — GameMode iyileştirme
 Birden çok oyun aynı anda çalışabilir; GameMode onları sayar. Burada GPU hız aşırtması
 yapılmaz.
 
+Başlangıç seçeneklerini hiç ayarlamana gerek yok: `win7nux game install` ayrıca Steam ve Proton
+oyunlarını başlarken fark edip GameMode'a kaydeden, çıkarken kaydını silen küçük bir izleyici
+servisini etkinleştirir (`win7nux game auto off` izleyiciyi durdurur). Oturum ortamı kurulumda bir kez
+boyutlandırılır — sürücülerin budamadığı büyük shader önbellekleri, `PROTON_USE_NTSYNC=1` —
+ve `ntsync` çekirdek modülü destekleyen çekirdekte (6.14+) açılışta yüklenir.
+
 Tam ekran oyunlarda ekran yırtılmasına (tearing) izin verilir: en düşük gecikme, VRR ile uyumlu.
 Aero efektleri yalnızca masaüstü pencerelerinde çalışır.
 

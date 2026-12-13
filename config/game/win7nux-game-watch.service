@@ -1,0 +1,11 @@
+[Unit]
+Description=Win7Nux automatic game detection for GameMode
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/local/bin/win7nux-gamedetect
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

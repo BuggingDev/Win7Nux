@@ -35,6 +35,9 @@ main() {
         info "$(t "current settings saved in $snapshot" "güncel ayarlar $snapshot içine kaydedildi")"
     fi
 
+    systemctl --user disable --now win7nux-game-watch.service >/dev/null 2>&1 || true
+    rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/win7nux-game-watch.service"
+
     # Restore the stock desktop before changing the user's file associations.
     sudo bash "$(readlink -f "${BASH_SOURCE[0]}")" --root-part ||
         die "$(t 'system restore failed; fix the error and run the uninstall again' 'sistem geri yüklenemedi; hatayı giderip kaldırmayı yeniden çalıştır')"
@@ -194,7 +197,10 @@ root_part() {
         /etc/systemd/system/win7nux-heal.service /etc/systemd/system/win7nux-heal.timer
     rm -f /etc/pacman.d/hooks/10-win7nux-guard.hook /etc/pacman.d/hooks/80-win7nux-hidden-apps.hook \
         /etc/pacman.d/hooks/90-win7nux-rebuild.hook
-    rm -f /etc/sysctl.d/99-win7nux-game.conf /etc/security/limits.d/99-win7nux-game.conf
+    rm -f /etc/sysctl.d/99-win7nux-game.conf /etc/security/limits.d/99-win7nux-game.conf \
+        /etc/environment.d/99-win7nux-gaming.conf /etc/modules-load.d/win7nux-ntsync.conf \
+        /etc/udev/rules.d/99-win7nux-io-sched.rules /usr/local/bin/win7nux-gamedetect
+    udevadm control --reload-rules >/dev/null 2>&1 || true
     if [ -f /etc/gamemode.ini ] && cmp -s /etc/gamemode.ini "$lib/../config/game/gamemode.ini" 2>/dev/null; then
         rm -f /etc/gamemode.ini
     fi

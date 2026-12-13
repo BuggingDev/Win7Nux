@@ -16,6 +16,7 @@ printf 'balance_power\n' > "$sysfs/policy0/energy_performance_preference"
 
 cat > "$work/sudo" <<'SH'
 #!/bin/bash
+if [ "$1" = -n ]; then shift; fi
 echo "sudo $*" >> "$calls"
 exec "$@"
 SH
@@ -101,4 +102,14 @@ grep -q 'usermod -aG gamemode tester' "$calls"
 grep -q '99-win7nux-game.conf' "$calls"
 # A machine that already has /etc/gamemode.ini keeps it instead of installing ours
 grep -qE 'gamemode.ini|already exists' "$calls" "$work/install.out"
+
+# --- the watcher finds a fake Proton game by its environment ---
+cc -O2 -o "$work/win7nux-gamedetect" "$repo/components/game-watch/main.c" \
+    $(pkg-config --cflags --libs gio-unix-2.0)
+cp "$(command -v sleep)" "$work/fakegame.exe"
+STEAM_COMPAT_DATA_PATH=$work/compatdata/123 "$work/fakegame.exe" 10 &
+fake=$!
+out=$("$work/win7nux-gamedetect" --once --dry-run)
+kill $fake 2>/dev/null || true
+grep -q "pid=$fake" <<<"$out"
 echo "Game mode on/off/install checks passed."

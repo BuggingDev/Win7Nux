@@ -1,0 +1,5 @@
+# Win7Nux game mode: IO scheduler by device kind. NVMe does its own
+# scheduling ("none" is the kernel's usual pick there anyway); SATA SSDs
+# get the mq-deadline elevator Cyberpunk-style asset streaming prefers.
+ACTION=="add|change", KERNEL=="nvme*sn*", ATTR{queue/scheduler}="none"
+ACTION=="add|change", KERNEL=="sd*|hd*", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="mq-deadline"

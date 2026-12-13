@@ -47,7 +47,7 @@ function volume(qml) {
     const methods = qml.match(/^    function \w+\(.*\) \{[\s\S]*?^    \}/gm);
     const names = qml.match(/genericNames: (\[[\s\S]*?\])/)[1];
     const helpers = qml.match(/helperNames: (\(\{[\s\S]*?\}\))/)[1];
-    const checks = new Function("expect", "genericNames", "helperNames", methods.join("\n") + `
+    const checks = new Function("expect", "genericNames", "helperNames", `
         let memory = {}, memoryRevision = 0, memoryDirty = false, rows = [];
         let pressedSliders = 0, pendingRebuild = false, writes = 0;
         const saveTimer = { restart() {} };
@@ -58,6 +58,7 @@ function volume(qml) {
             client: { name: "Firefox", properties: { "application.process.id": "42" } }
         }));
         const streamItems = { count: 2, objectAt: i => inputs[i] };
+` + methods.join("\n") + `
         rebuild();
         expect(rows.length === 1 && rows[0].streams.length === 2, "stream grouping");
         expect(inputs[0].primaryKey === "firefox" && !inputs[1].primaryKey, "primary stream");

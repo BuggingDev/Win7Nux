@@ -3,14 +3,102 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Run7</title>
 <style>
-  :root { color-scheme: light dark; font: 13px system-ui; }
-  body { display: grid; gap: 8px; min-width: 250px; margin: 0; padding: 12px; }
-  button { font: inherit; padding: 7px 10px; text-align: start; }
-  button:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
-  p { margin: 0; line-height: 1.4; }
-  p:empty { display: none; }
+  :root { color-scheme: light; font: 9pt/1.4 "Segoe UI", Selawik, sans-serif; color: #111; background: white; }
+  * { box-sizing: border-box; }
+  [hidden], p:empty { display: none; }
+  body { width: 27em; margin: 0; border: 1px solid #899bb2; }
+  header {
+    display: flex; gap: 9px; align-items: center; padding: 7px 12px;
+    border-bottom: 1px solid #a0afc3; box-shadow: inset 0 1px white;
+    background: linear-gradient(#fbfdff, #e7f0fb 49%, #d8e6f6 50%, #e8f2ff);
+  }
+  header::before {
+    content: ""; width: 15px; height: 12px; border: 1px solid #335779; border-radius: 2px;
+    background: linear-gradient(#e5f9ff, #64abe7 26%, #21699f 27%, #21699f 35%, white 36%, #eef6fe);
+    box-shadow: inset 0 0 0 1px #ffffff90, 1px 1px 1px #27456550;
+  }
+  header span { border-left: 1px solid #b5c5d9; padding-left: 9px; color: #304765; }
+  section { display: grid; padding: 0 12px 9px; }
+  h2 { display: flex; align-items: center; gap: 7px; margin: 0 0 4px; color: #003399; font: inherit; font-size: 1.16em; }
+  h2::after { content: ""; flex: 1; height: 1px; background: #d5dfe5; }
+  header + section { padding-top: 10px; }
+  input, select, button { font: inherit; color: inherit; min-width: 0; min-height: 24px; }
+  input, select { padding: 2px 4px; background: white; border: 1px solid #b6bdc5; border-top-color: #838d99; }
+  button, select {
+    background: linear-gradient(#f5f5f5, #ebebeb 49%, #dbdbdb 50%, #cfcfcf);
+    border: 1px solid #707070; border-radius: 3px; box-shadow: inset 0 0 0 1px #ffffffab;
+  }
+  button { padding: 2px 8px; }
+  button:enabled:hover, select:hover {
+    border-color: #3c7fb1;
+    background: linear-gradient(#eaf6fd, #d9f0fc 49%, #bee6fd 50%, #a7d9f5);
+  }
+  button:enabled:active { background: #c4e5f6; border-color: #2c628b; box-shadow: inset 1px 1px 3px #32658566; }
+  button:disabled { color: #767676; }
+  :focus-visible { outline: 1px dotted #112849; outline-offset: -3px; }
+  input:focus, select:focus { outline: 1px solid #3399ff; outline-offset: -1px; }
+  /* Control Panel command links keep the caption and arrow in one hit area. */
+  section > button {
+    display: flex; align-items: center; gap: 9px; text-align: start;
+    color: #0066cc; background: transparent; border-color: transparent; box-shadow: none;
+  }
+  section > button::before {
+    content: ""; width: 5px; height: 5px; flex: none; transform: rotate(45deg);
+    border: solid currentColor; border-width: 2px 2px 0 0;
+  }
+  section > button:enabled:hover {
+    background: linear-gradient(#f2f9ff, #e3f0fb); border-color: #b8d6f1;
+    color: #003e83; box-shadow: inset 0 0 0 1px white;
+  }
+  section > button:enabled:active { background: #cbe5fa; border-color: #799fc4; }
+  .pair { display: grid; grid-template-columns: minmax(0, 1fr) 11em; gap: 6px; margin: 2px 0; }
+  .history { display: flex; align-items: center; gap: 5px; margin-left: 8px; }
+  #days { width: 4.5em; }
+  #container-list { width: 100%; }
+  p {
+    margin: 0; padding: 8px 12px; background: #f0f5fb; border-top: 1px solid #a0afc3;
+    color: #1e395b; max-height: 7em; overflow: auto; overflow-wrap: anywhere;
+  }
+  @media (forced-colors: active) {
+    section > button { color: ButtonText; border-color: ButtonText; }
+    :focus-visible { outline: 2px solid Highlight; }
+  }
 </style>
-<button type="button" id="page">Share this page</button>
-<button type="button" id="tabs">Share the open tabs</button>
+<header>Run7 <span id="tools-title">Browser tools</span></header>
+<section>
+  <h2 id="share-title">Share with Run7</h2>
+  <button type="button" id="page">Share this page</button>
+  <button type="button" id="site-access" hidden>Allow Run7 to read this site when asked</button>
+  <button type="button" id="tabs">Share the open tabs</button>
+  <button type="button" id="selected-pages">Review selected pages</button>
+  <button type="button" id="bookmarks">Share bookmarks</button>
+  <button type="button" id="downloads">Share downloads</button>
+  <div class="pair">
+    <label class="history" for="days">
+      <span id="days-label">Days</span>
+      <input type="number" id="days" min="1" max="90" value="7">
+    </label>
+    <button type="button" id="history">Share recent history</button>
+  </div>
+</section>
+<section>
+  <h2 id="sessions-title">Saved sessions</h2>
+  <div class="pair">
+    <input type="text" id="session-name" maxlength="80" aria-label="Session name">
+    <button type="button" id="save-session">Save this window</button>
+  </div>
+  <div class="pair">
+    <select id="sessions" aria-label="Saved session"></select>
+    <button type="button" id="restore-session">Restore session</button>
+  </div>
+</section>
+<section>
+  <h2 id="tabs-title">Tab tools</h2>
+  <button type="button" id="duplicates">Review duplicate tabs</button>
+  <button type="button" id="containers">Choose a container</button>
+  <select id="container-list" aria-label="Container" hidden></select>
+  <button type="button" id="open-container" hidden>Open this page in container</button>
+</section>
 <p id="message" role="status"></p>
+<script src="page-content.js"></script>
 <script src="popup.js"></script>

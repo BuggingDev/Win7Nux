@@ -8,6 +8,7 @@ import org.kde.kcmutils as KCM
 
 // Lyrics: whether they are shown, the panel, and how the lines look and time
 KCM.SimpleKCM {
+    property alias cfg_compareVideoTiming: compareTiming.checked
     property alias cfg_showLyrics: showLyricsBox.checked
     property alias cfg_lyricsOpen: panelOpenBox.checked
     property alias cfg_lyricPanelSize: panelSizeBox.currentIndex
@@ -34,6 +35,17 @@ KCM.SimpleKCM {
             wrapMode: Text.Wrap
             font: Kirigami.Theme.smallFont
             text: i18n("The lyrics come from LRCLIB (lrclib.net). To find them, the title, artist, album and length of each track are sent there. Off, nothing is sent.")
+        }
+        QQC2.CheckBox {
+            id: compareTiming
+            enabled: showLyricsBox.checked
+            text: i18n("Check new YouTube videos for timing differences")
+        }
+        QQC2.Label {
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 20
+            wrapMode: Text.Wrap
+            font: Kirigami.Theme.smallFont
+            text: i18n("Uses yt-dlp to compare English captions with LRCLIB. Only timing fingerprints are cached. Previously checked videos work offline.")
         }
         QQC2.CheckBox {
             id: panelOpenBox

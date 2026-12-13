@@ -103,6 +103,15 @@ bool launch_uri(const char *uri, const char *token)
     return spawn(argv, token, "open", NULL);
 }
 
+bool launch_preview(const char *path, const char *token)
+{
+#ifndef RUN7_ACTIONS_PROGRAM
+#define RUN7_ACTIONS_PROGRAM "run7-actions"
+#endif
+    char *argv[] = { RUN7_ACTIONS_PROGRAM, "--preview", (char *)path, NULL };
+    return spawn(argv, token, "preview", NULL);
+}
+
 bool launch_document(const char *path, int position, const char *token)
 {
     g_autofree char *number = g_strdup_printf("%d", ABS(position));

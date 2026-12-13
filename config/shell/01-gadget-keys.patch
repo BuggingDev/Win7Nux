@@ -1,0 +1,40 @@
+--- a/contents/explorer/WidgetExplorer.qml
++++ b/contents/explorer/WidgetExplorer.qml
+@@ -190,6 +190,14 @@
+         var pluginName = list.currentItem ? list.currentItem.pluginName : ""
+         if (pluginName) {
+             widgetExplorer.addApplet(pluginName)
++        }
++    }
++
++    QQC2.Action {
++        shortcut: "Ctrl+F"
++        onTriggered: {
++            searchInput.forceActiveFocus()
++            searchInput.selectAll()
+         }
+     }
+ 
+@@ -769,6 +777,22 @@
+         KeyNavigation.right: list
+ 
+         Keys.onPressed: event => {
++            if (list.count && (event.key === Qt.Key_Home || event.key === Qt.Key_End ||
++                               event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown)) {
++                const size = pageSwitcher.itemsPerPage
++                const previous = pageSwitcher.currentPage
++                const offset = event.key === Qt.Key_PageUp ? -size : size
++                const target = event.key === Qt.Key_Home ? 0 : event.key === Qt.Key_End ?
++                               list.count - 1 : Math.max(0, Math.min(list.count - 1, list.currentIndex + offset))
++                list.currentIndex = target
++                pageSwitcher.pageIndex = Math.floor(target / size) * size
++                if (pageSwitcher.currentPage > previous)
++                    pageSwitcher.flipForward()
++                else if (pageSwitcher.currentPage < previous)
++                    pageSwitcher.flipBackward()
++                event.accepted = true
++                return
++            }
+             if(event.key == Qt.Key_Return || event.key == Qt.Key_Enter) {
+                 addCurrentApplet();
+             } else if(event.key == Qt.Key_Menu) {

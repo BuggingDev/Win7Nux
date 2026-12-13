@@ -45,9 +45,9 @@ static bool separator(char c)
 }
 
 // "sm" for "system monitor"
-static bool initials(const char *text, const char *query)
+static bool initials(const char *text, const char *query, size_t n)
 {
-    size_t n = strlen(query), got = 0;
+    size_t got = 0;
     for (const char *p = text; *p && got < n; ++p)
     {
         if (p != text && !separator(p[-1]))
@@ -61,14 +61,15 @@ static bool initials(const char *text, const char *query)
     return got == n;
 }
 
+// Match a span of the query without allocating a separate string for each
+// word on every application field and keyword.
 static bool word_start(const char *text, const char *word, size_t n)
 {
-    for (const char *p = text; (p = strstr(p, word)); ++p)
+    for (const char *p = text; (p = strchr(p, *word)); ++p)
     {
-        if (p == text || separator(p[-1]))
+        if ((p == text || separator(p[-1])) && strncmp(p, word, n) == 0)
             return true;
     }
-    (void)n;
     return false;
 }
 
@@ -77,10 +78,8 @@ int match_text(const char *text, const char *query)
     if (!text || !*text || !query || !*query)
         return 0;
     size_t n = strlen(query);
-    if (strcmp(text, query) == 0)
-        return 100;
     if (strncmp(text, query, n) == 0)
-        return 90;
+        return text[n] ? 90 : 100;
     bool inside = false;
     for (const char *p = strstr(text + 1, query); p; p = strstr(p + 1, query))
     {
@@ -88,26 +87,80 @@ int match_text(const char *text, const char *query)
             return 80;
         inside = true;
     }
-    if (n >= 2 && !strchr(query, ' ') && initials(text, query))
-        return 70;
-    if (strchr(query, ' '))
+    if (!strchr(query, ' '))
     {
-        // Every word of the query starts a word of the text
-        g_auto(GStrv) words = g_strsplit(query, " ", -1);
-        int found = 0, total = 0;
-        for (char **w = words; *w; ++w)
+        if (n >= 2 && initials(text, query, n))
+            return 70;
+    }
+    else
+    {
+        const char *word = query + strspn(query, " ");
+        bool all = *word != 0;
+        while (*word)
         {
-            if (!**w)
-                continue;
-            ++total;
-            found += word_start(text, *w, strlen(*w));
+            size_t length = strcspn(word, " ");
+            if (!word_start(text, word, length))
+            {
+                all = false;
+                break;
+            }
+            word += length;
+            word += strspn(word, " ");
         }
-        if (total > 0 && found == total)
+        if (all)
             return 75;
     }
     if (inside && n >= 3)
         return 55;
     return 0;
+}
+
+static bool one_edit(const char *a, size_t alen, const char *b, size_t blen)
+{
+    size_t prefix = 0;
+    while (prefix < alen && prefix < blen && a[prefix] == b[prefix])
+        ++prefix;
+    if (alen == blen && prefix < alen)
+    {
+        size_t rest = alen - prefix - 1;
+        return memcmp(a + prefix + 1, b + prefix + 1, rest) == 0 ||
+            (rest && a[prefix] == b[prefix + 1] && a[prefix + 1] == b[prefix] &&
+             memcmp(a + prefix + 2, b + prefix + 2, rest - 1) == 0);
+    }
+    if (alen == blen + 1)
+        return memcmp(a + prefix + 1, b + prefix, blen - prefix) == 0;
+    if (blen == alen + 1)
+        return memcmp(a + prefix, b + prefix + 1, alen - prefix) == 0;
+    return false;
+}
+
+bool match_typo(const char *text, const char *query)
+{
+    if (!text || !query)
+        return false;
+    size_t size = strlen(query);
+    if (size < 4 || size > 40 || strspn(query, "abcdefghijklmnopqrstuvwxyz0123456789 ") != size)
+        return false;
+    if (strchr(query, ' '))
+        return strspn(text, "abcdefghijklmnopqrstuvwxyz0123456789 ") == strlen(text) &&
+            one_edit(text, strlen(text), query, size);
+    for (const char *start = text; *start;)
+    {
+        if (separator(*start))
+        {
+            ++start;
+            continue;
+        }
+        const char *end = start;
+        while (*end && !separator(*end))
+            ++end;
+        size_t length = (size_t)(end - start);
+        if (strspn(start, "abcdefghijklmnopqrstuvwxyz0123456789") >= length &&
+            one_edit(start, length, query, size))
+            return true;
+        start = end;
+    }
+    return false;
 }
 
 // --- Desktop files
@@ -446,6 +499,12 @@ static App *read_entry(const char *path, const char *id)
         // Keywords are words or phrases split by ; (KDE's by ,): one phrase a line
         g_strdelimit(keywords, ";,", '\n');
         app->f_keywords = fold(keywords);
+        if (app->f_keywords && strspn(app->f_keywords, "\n") < strlen(app->f_keywords))
+        {
+            app->keyword_phrases = g_strsplit(app->f_keywords, "\n", -1);
+            for (char **phrase = app->keyword_phrases; *phrase; ++phrase)
+                g_strstrip(*phrase);
+        }
         g_autofree char *program = exec_program(app->exec);
         app->f_exec = program ? fold(program) : NULL;
     }
@@ -478,6 +537,7 @@ static void app_free(gpointer data)
     g_free(a->f_generic);
     g_free(a->f_comment);
     g_free(a->f_keywords);
+    g_strfreev(a->keyword_phrases);
     g_free(a->f_exec);
     g_free(a);
 }

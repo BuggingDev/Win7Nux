@@ -378,7 +378,7 @@ void wl_show(Wl *wl, int width, int height, double top_fraction)
     wl_display_flush(wl->display);
 }
 
-static void stop_repeat(Wl *wl)
+void wl_stop_repeat(Wl *wl)
 {
     g_clear_handle_id(&wl->repeat_timer, g_source_remove);
     wl->repeat_key = 0;
@@ -391,7 +391,7 @@ void wl_hide(Wl *wl)
     wl->shown = false;
     wl->configured = false;
     wl->activate = false;
-    stop_repeat(wl);
+    wl_stop_repeat(wl);
     g_clear_pointer(&wl->frame_callback, wl_callback_destroy);
     wl_surface_attach(wl->surface, NULL, 0, 0);
     wl_surface_commit(wl->surface);
@@ -631,7 +631,7 @@ static void keyboard_leave(void *data, struct wl_keyboard *keyboard, uint32_t se
 {
     Wl *wl = data;
     wl->focused = false;
-    stop_repeat(wl);
+    wl_stop_repeat(wl);
     if (wl->compose)
         xkb_compose_state_reset(wl->compose);
     if (wl->handler->focus)
@@ -647,11 +647,11 @@ static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t seri
     if (state != WL_KEYBOARD_KEY_STATE_PRESSED)
     {
         if (code == wl->repeat_key)
-            stop_repeat(wl);
+            wl_stop_repeat(wl);
         return;
     }
     wl->serial = serial;
-    stop_repeat(wl);
+    wl_stop_repeat(wl);
     if (wl->repeat_rate > 0 && xkb_keymap_key_repeats(wl->keymap, code))
     {
         wl->repeat_key = code;

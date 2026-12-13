@@ -21,6 +21,8 @@ win7nux $(cat "$W7N_PREFIX/VERSION" 2>/dev/null)
   win7nux status                 $(t 'show versions and the last build result' 'sürümleri ve son derleme sonucunu göster')
   win7nux repair                 $(t 'write the Windows 7 settings again and reinstall the last build' 'Windows 7 ayarlarını yeniden yaz, son derlemeyi yeniden kur')
   win7nux rollback [--aero|--addons] $(t 'restore the previous compatible Aero or addon build' 'önceki uyumlu Aero derlemesini veya araçları geri yükle')
+  win7nux mpv [on|off|status|import]    $(t 'toggle Aero playback controls and shortcuts' 'Aero oynatma çubuğunu ve kısayolları aç veya kapat')
+  win7nux daily [check|install]  $(t 'check daily apps or install selected groups' 'günlük uygulamaları denetle veya seçilen grupları kur')
   win7nux profile [daily|light]  $(t 'switch the desktop profile' 'masaüstü profilini değiştir')
   win7nux widgets export FILE    $(t 'save Win7Nux gadget settings' 'Win7Nux araç ayarlarını kaydet')
   win7nux widgets import FILE    $(t 'apply saved Win7Nux gadget settings' 'kaydedilen Win7Nux araç ayarlarını uygula')
@@ -91,6 +93,34 @@ case "$cmd" in
             not_root
             as_root "$W7N_PREFIX/root-setup.sh" addons-rollback && "$W7N_PREFIX/session-addons.sh" reload
         fi
+        ;;
+    mpv)
+        not_root
+        theme=$W7N_PREFIX/config/mpv/win7nux.lua
+        link=${XDG_CONFIG_HOME:-$HOME/.config}/mpv/scripts/win7nux.lua
+        if [ "${1:-}" = import ]; then
+            shift
+            python3 "$W7N_PREFIX/config/mpv/import-wmp.py" "$@" || exit 1
+            set -- on
+        fi
+        [ "$#" -le 1 ] || die "usage: win7nux mpv [on|off|status|import]"
+        case "${1:-status}" in
+            on)
+                [ -r "$theme" ] || die "$theme"
+                if [ "$(readlink "$link")" != "$theme" ]; then
+                    mkdir -p "$(dirname "$link")" && ln -sT "$theme" "$link" || exit 1
+                fi
+                ;;
+            off)
+                if [ "$(readlink "$link")" = "$theme" ]; then rm -- "$link" || exit 1; fi
+                ;;
+            status) ;;
+            *) die "usage: win7nux mpv [on|off|status|import]" ;;
+        esac
+        if [ "$(readlink "$link")" = "$theme" ] && [ -r "$theme" ]; then echo on; else echo off; fi
+        ;;
+    daily)
+        exec "$W7N_PREFIX/daily.sh" "$@"
         ;;
     profile)
         exec "$W7N_PREFIX/profile.sh" "$@"

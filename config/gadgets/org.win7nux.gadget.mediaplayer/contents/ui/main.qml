@@ -6,6 +6,10 @@
 */
 import QtQuick
 import QtQuick.Effects
+import org.kde.kirigami as Kirigami
+import QtQuick.LocalStorage
+import QtQuick.Controls as Controls
+import org.kde.plasma.plasma5support as P5
 import QtQuick.Shapes
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
@@ -27,36 +31,97 @@ PlasmoidItem {
     readonly property string track: player ? player.track : ""
     readonly property string artist: player ? player.artist : ""
     readonly property string album: player ? player.album : ""
-    readonly property string playbackTrackKey: track ? JSON.stringify([track, artist, album]) : ""
+    readonly property string playbackTrackKey: track ? JSON.stringify([track, artist, album, length, localMedia.id || ""]) : ""
+    property var localMedia: ({})
+    property int mediaGeneration: 0
+    function scheduleMedia() {
+        mediaDeadline.stop();
+        if (mediaSource.pending)
+            mediaSource.disconnectSource(mediaSource.pending);
+        mediaSource.pending = "";
+        localMedia = {};
+        mediaDelay.restart();
+    }
+    onTrackChanged: scheduleMedia()
+    onArtistChanged: scheduleMedia()
+    onAlbumChanged: scheduleMedia()
+    onFetchLyricsChanged: {
+        if (fetchLyrics && !localMedia.lyrics && !String(localMedia.id || "").startsWith("youtube:"))
+            mediaDelay.restart();
+        if (fetchLyrics)
+            lyricDelayTimer.restart();
+        else {
+            lyricDelayTimer.stop();
+            lookUpLyrics();
+        }
+    }
+    P5.DataSource {
+        id: mediaSource
+        engine: "executable"
+        connectedSources: []
+        property string pending: ""
+        onNewData: (source, data) => {
+            disconnectSource(source);
+            if (pending !== source)
+                return;
+            pending = "";
+            try {
+                const result = JSON.parse(data.stdout);
+                if (result.title === root.track && (result.id !== root.localMedia.id || result.release !== root.localMedia.release || result.cover !== root.localMedia.cover || result.lyrics !== root.localMedia.lyrics || result.volumeWritable !== root.localMedia.volumeWritable))
+                    root.localMedia = result;
+            } catch (error) {}
+            mediaDeadline.stop();
+            if (root.fetchLyrics)
+                root.lookUpLyrics();
+        }
+    }
+    Timer {
+        id: mediaDelay
+        interval: 300
+        onTriggered: {
+            const pid = Number(root.player?.instancePid);
+            if (!Number.isSafeInteger(pid) || pid <= 0 || !root.track)
+                return;
+            // Only integer arguments. Metadata never enters the shell.
+            if (mediaSource.pending)
+                mediaSource.disconnectSource(mediaSource.pending);
+            mediaSource.pending = "/usr/bin/timeout 6 /usr/bin/python3 -I /usr/local/share/plasma/plasmoids/org.win7nux.gadget.mediaplayer/contents/ui/local_media.py "
+                + pid + " " + (root.fetchLyrics ? 1 : 0) + " " + (++root.mediaGeneration);
+            mediaDeadline.restart();
+            mediaSource.connectSource(mediaSource.pending);
+        }
+    }
+    Timer {
+        id: mediaDeadline
+        interval: 1600
+        onTriggered: {
+            if (root.fetchLyrics && mediaSource.pending)
+                root.lookUpLyrics();
+        }
+    }
+    Timer {
+        id: lyricDelayTimer
+        interval: 550
+        onTriggered: root.lookUpLyrics()
+    }
     readonly property real length: player ? player.length : 0      // µs
     readonly property real rate: player && player.rate > 0 ? player.rate : 1
     readonly property bool tracking: fullRepresentationItem?.playbackVisible ?? false
-    // Players hand the cover over as a file:// or http(s) URL, a data: URI
-    // (mpv's embedded art), occasionally a bare path. Make it loadable as an
-    // Image source: a bare absolute path becomes file://, and literal spaces
-    // in a file URL become %20 (an already-encoded %20 is left alone).
-    function artImageUrl(u) {
-        if (!u)
-            return "";
-        u = String(u).trim();
-        if (u.startsWith("/"))
-            u = "file://" + u;
-        if (u.startsWith("file:"))
-            u = u.split(" ").join("%20");
-        return u;
-    }
-    readonly property string art: artImageUrl(player ? player.artUrl : "")
     readonly property real volume: player ? player.volume : 0
-    readonly property bool canVolume: !!player && player.canControl
+    readonly property bool canVolume: !!player && player.canControl && localMedia.volumeWritable !== false && Number.isFinite(volume) && volume >= 0
     property real volumeBeforeMute: -1
+    function changeVolume(direction) {
+        if (canVolume && direction)
+            player.volume = Math.max(0, Math.min(1, volume + direction * 0.05));
+    }
     function toggleMute() {
         if (!canVolume)
             return;
         if (volume > 0.001) {
             volumeBeforeMute = volume;
             player.volume = 0;
-        } else if (volumeBeforeMute > 0) {
-            player.volume = Math.min(1, volumeBeforeMute);
+        } else {
+            player.volume = volumeBeforeMute > 0 ? Math.min(1, volumeBeforeMute) : 0.25;
         }
     }
     // how many players the model knows (its row count carries one extra row)
@@ -76,7 +141,30 @@ PlasmoidItem {
     readonly property bool tips: Plasmoid.configuration.tooltips && !lightest
     readonly property string fontName: Plasmoid.configuration.fontFamily
     readonly property bool showLyrics: Plasmoid.configuration.showLyrics
-    readonly property int lyricDelay: Plasmoid.configuration.lyricDelay     // ms: + shows the lines later
+    readonly property string timingKey: lyricTrackKey ? Qt.md5(browserTrack ? localMedia.id : lyricTrackKey) : ""
+    readonly property var timingOffsets: {
+        try {
+            const parsed = JSON.parse(Plasmoid.configuration.lyricOffsets);
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+                return parsed;
+        } catch (e) {}
+        return {};
+    }
+    readonly property int trackDelay: Number(timingOffsets[timingKey]) || 0
+    function adjustTiming(delta) {
+        if (!timingKey || !syncedLyrics)
+            return;
+        const offsets = Object.assign({}, timingOffsets);
+        const value = Math.max(-10000, Math.min(10000, trackDelay + delta));
+        delete offsets[timingKey];
+        if (value)
+            offsets[timingKey] = value;
+        for (const key of Object.keys(offsets).slice(0, -128))
+            delete offsets[key];
+        Plasmoid.configuration.lyricOffsets = JSON.stringify(offsets);
+        lyricFollowing = true;
+    }
+    readonly property int lyricDelay: Plasmoid.configuration.lyricDelay + trackDelay     // ms: + shows the lines later
     readonly property string metadataAlignName: ["center", "left", "right"][Plasmoid.configuration.metadataAlign] ?? "center"
     // the lines' place: centred, left or right (a rule for .mp-lyric may set its own)
     readonly property string lyricAlignName: Plasmoid.configuration.lyricAlign === 1 ? "left"
@@ -84,7 +172,10 @@ PlasmoidItem {
     // the orb's glow: Windows Media Player's own, or a light of the chosen bar colour
     readonly property color glowColour: Plasmoid.configuration.wmpBar ? "#7fe0ff"
                                       : Qt.lighter(Plasmoid.configuration.barColour, 1.3)
-    readonly property string artistAlbum: [artist, album].filter(s => s).join(" — ")
+    readonly property var song: Lyrics.songInfo(track, artist, album)
+    readonly property bool browserTrack: String(localMedia.id || "").startsWith("youtube:")
+    readonly property string displayTitle: browserTrack ? song.title : track
+    readonly property string artistAlbum: [browserTrack ? song.artist : artist, album].filter(s => s).join(" — ")
     // the tooltips' subtitle: with several players around, name the one shown
     readonly property string artistAlbumPlayer: multiplePlayers && playerIdentity
         ? (artistAlbum ? artistAlbum + " · " + playerIdentity : playerIdentity) : artistAlbum
@@ -131,6 +222,8 @@ PlasmoidItem {
     property real baseRate: 1
     property real shownPos: 0           // µs: what the labels and the bar show
     readonly property real fraction: length > 0 ? Math.min(1, shownPos / length) : 0
+    readonly property bool estimatedPosition: length <= 0 && player?.position === 0
+        && String(localMedia.id || "").startsWith("youtube:")
     function positionNow() {
         if (!player || playbackStatus === Mpris.PlaybackStatus.Stopped
             || player !== basePlayer || playbackTrackKey !== baseTrackKey)
@@ -153,8 +246,63 @@ PlasmoidItem {
         if (tracking && player)
             player.updatePosition();
     }
+    // Waterfox reports whole seconds. Find the next second transition once,
+    // then keep the interpolated clock between coarse reports.
+    readonly property bool coarseClock: !!player && !estimatedPosition && tracking && playing && fetchLyrics
+        && syncedLyrics && String(localMedia.id || "").startsWith("youtube:")
+    property bool clockAligned: false
+    function alignClock() {
+        clockAligned = false;
+        calibration.stop();
+        if (coarseClock && player.position % 1000000 === 0) {
+            calibration.first = player.position;
+            calibration.remaining = Math.ceil(1250 / (calibration.interval * Math.max(0.25, rate)));
+            calibration.restart();
+        }
+    }
+    onCoarseClockChanged: alignClock()
+    Timer {
+        id: calibration
+        interval: 80
+        repeat: true
+        property real first: 0
+        property int remaining: 0
+        onTriggered: {
+            if (!root.coarseClock || --remaining < 0) {
+                stop();
+                return;
+            }
+            root.pollPosition();
+        }
+    }
+    function acceptPosition(pos) {
+        // Some browser sessions return zero for every sample and no duration.
+        // Preserve elapsed time through pause/resume until a real sample arrives.
+        if (estimatedPosition && pos === 0 && player === basePlayer && playbackTrackKey === baseTrackKey)
+            return;
+        const delta = positionNow() - pos;
+        if (coarseClock && pos % 1000000 === 0) {
+            if (clockAligned && delta >= -120000 && delta < 1000000)
+                return;
+            if (calibration.running && pos === calibration.first)
+                return;
+            if (calibration.running && pos === calibration.first + 1000000 && Math.abs(delta) < 1100000) {
+                calibration.stop();
+                clockAligned = true;
+                rebase(pos + calibration.interval * 500 * rate);
+                return;
+            }
+            alignClock();
+        } else {
+            calibration.stop();
+            clockAligned = false;
+        }
+        if (Math.abs(delta) > 1100000)
+            lyricFollowing = true;
+        rebase(pos);
+    }
     function refreshPlayback() {
-        rebase(player && player !== basePlayer ? player.position : positionNow());
+        rebase(player && (player !== basePlayer || playbackTrackKey !== baseTrackKey) ? player.position : positionNow());
         pollPosition();
     }
     function togglePlayback() {
@@ -167,21 +315,29 @@ PlasmoidItem {
     }
     function timeText(us) {
         const s = Math.max(0, Math.floor(us / 1000000));
-        return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+        const minutes = Math.floor(s / 60);
+        return (minutes >= 60 ? Math.floor(minutes / 60) + ":" + String(minutes % 60).padStart(2, "0") : minutes)
+            + ":" + String(s % 60).padStart(2, "0");
     }
     Connections {
         target: root.player
+        function onMetadataChanged() { mediaDelay.restart(); }
         function onPositionChanged() {
             if (root.player)
-                root.rebase(root.player.position);
+                root.acceptPosition(root.player.position);
         }
     }
-    onPlayerChanged: Qt.callLater(refreshPlayback)
+    onPlayerChanged: {
+        scheduleMedia();
+        volumeBeforeMute = -1;
+        Qt.callLater(refreshPlayback);
+    }
     onPlaybackTrackKeyChanged: Qt.callLater(refreshPlayback)
     onPlaybackStatusChanged: Qt.callLater(refreshPlayback)
-    onRateChanged: Qt.callLater(refreshPlayback)
+    onRateChanged: { Qt.callLater(refreshPlayback); Qt.callLater(alignClock); }
     onTrackingChanged: {
         if (tracking) {
+            lyricFollowing = true;
             shownPos = positionNow();
             pollPosition();
         }
@@ -189,14 +345,14 @@ PlasmoidItem {
     }
     Timer {
         id: positionClock
-        interval: 250
+        interval: root.lightest || root.fullRepresentationItem?.collapsed ? 1000 : 250
         repeat: true
         running: root.tracking && root.playing
         property int ticks: 0
         onRunningChanged: ticks = 0
         onTriggered: {
             root.shownPos = root.positionNow();
-            if (++ticks * interval >= 6000) {
+            if (++ticks * interval >= (root.syncedLyrics && root.fetchLyrics ? 1000 : 6000)) {
                 ticks = 0;
                 root.pollPosition();
             }
@@ -206,17 +362,93 @@ PlasmoidItem {
     // --------------------------------------------------------------- lyrics
     readonly property string lrclib: "https://lrclib.net/api/"
     readonly property string lyricTrackKey: track ? JSON.stringify([track, artist, album, Math.round(length / 1000000)]) : ""
+    // Isolate timing from both the LRCLIB cache and local LRC data.
+    readonly property string videoId: browserTrack ? localMedia.id.slice(8) : ""
+    readonly property bool compareOnline: Plasmoid.configuration.compareVideoTiming
+    readonly property string timingRequest: fetchLyrics && timedSource && !localMedia.lyrics
+        && /^[A-Za-z0-9_-]{11}$/.test(videoId) ? videoId + " " + (compareOnline ? "1" : "0") : ""
+    property var timingMarks: null
+    readonly property var adjustment: timingMarks && timedSource ? Lyrics.alignment(originalLines, timingMarks) : null
+    onTimingRequestChanged: {
+        timingWait.stop();
+        if (timingSource.pending)
+            timingSource.disconnectSource(timingSource.pending);
+        timingSource.pending = "";
+        timingMarks = null;
+        if (timingRequest)
+            timingWait.restart();
+    }
+    Timer {
+        id: timingWait
+        interval: root.compareOnline ? 800 : 1
+        onTriggered: {
+            if (!root.timingRequest)
+                return;
+            timingSource.pending = "/usr/bin/timeout 18 /usr/bin/python3 -I /usr/local/share/plasma/plasmoids/org.win7nux.gadget.mediaplayer/contents/ui/local_media.py --timing "
+                + root.timingRequest + " " + (++root.mediaGeneration);
+            timingSource.connectSource(timingSource.pending);
+        }
+    }
+    P5.DataSource {
+        id: timingSource
+        engine: "executable"
+        connectedSources: []
+        property string pending: ""
+        onNewData: (source, data) => {
+            disconnectSource(source);
+            if (source !== pending || !root.timingRequest)
+                return;
+            pending = "";
+            try {
+                root.timingMarks = JSON.parse(data.stdout);
+            } catch (e) {
+                root.timingMarks = null;
+            }
+        }
+    }
     readonly property bool lyricsPermitted: showLyrics && cssOn(["mp-lyrics"])
     readonly property bool lyricsEnabled: lyricsPermitted && Plasmoid.configuration.lyricsOpen
     readonly property bool lyricsWanted: lyricsEnabled && lyricTrackKey !== ""
-    readonly property bool fetchLyrics: tracking && lyricsWanted
-    readonly property bool syncedLyrics: lyricsPhase === "line" || lyricsPhase === "word"
-    property var lines: []
+    readonly property bool fetchLyrics: tracking && lyricsWanted && !(fullRepresentationItem?.collapsed ?? false)
+    readonly property bool timedSource: lyricsPhase === "line" || lyricsPhase === "word" || lyricsPhase === "candidate"
+    readonly property bool syncedLyrics: timedSource && (lyricsPhase !== "candidate" || !!adjustment)
+    property var originalLines: []
+    readonly property var lines: Lyrics.alignedLines(originalLines, adjustment)
+    onLinesChanged: syncLine()
     property int line: -1
     property int lyricWord: -1
     property bool lyricFollowing: true
     property string lyricsPhase: "idle"
     property string lyricsKey: ""
+    // Optional offline storage. Never persist misses or local sidecar content.
+    function diskLyrics(key, value) {
+        key = "native-time/" + key;
+        if (!Plasmoid.configuration.rememberLyrics)
+            return null;
+        let hit = null;
+        try {
+            const db = LocalStorage.openDatabaseSync("Win7NuxLyrics", "1.0", "Lyrics", 8388608);
+            db.transaction(tx => {
+                tx.executeSql("CREATE TABLE IF NOT EXISTS songs (id TEXT PRIMARY KEY, body TEXT)");
+                if (value === undefined) {
+                    const rows = tx.executeSql("SELECT body FROM songs WHERE id=?", [key]).rows;
+                    if (rows.length)
+                        hit = JSON.parse(rows.item(0).body);
+                } else if (value === null) {
+                    tx.executeSql("DELETE FROM songs WHERE id=?", [key]);
+                } else {
+                    const body = JSON.stringify(value);
+                    if (body.length <= 65536) {
+                        tx.executeSql("INSERT OR REPLACE INTO songs VALUES(?, ?)", [key, body]);
+                        tx.executeSql("DELETE FROM songs WHERE rowid NOT IN (SELECT rowid FROM songs ORDER BY rowid DESC LIMIT 64)");
+                    }
+                }
+            });
+        } catch (error) {
+            console.warn("Lyrics cache unavailable", error);
+        }
+        return hit;
+    }
     property var cache: ({})
     property var cachedKeys: []
     property var lyricsRequest: null
@@ -235,6 +467,8 @@ PlasmoidItem {
     function retryLyrics() {
         if (!fetchLyrics || lyricsPhase === "loading")
             return;
+        retryCount = 0;
+        diskLyrics(lyricsKey, null);
         delete cache[lyricsKey];
         const index = cachedKeys.indexOf(lyricsKey);
         if (index >= 0)
@@ -243,7 +477,24 @@ PlasmoidItem {
         lookUpLyrics();
     }
 
+    property int retryCount: 0
+    Timer {
+        id: networkRetry
+        interval: root.retryCount === 0 ? 3500 : 12000
+        onTriggered: {
+            if (root.fetchLyrics && root.lyricsPhase === "error") {
+                ++root.retryCount;
+                root.lookUpLyrics();
+            }
+        }
+    }
+    onLyricsPhaseChanged: {
+        networkRetry.stop();
+        if (lyricsPhase === "error" && fetchLyrics && retryCount < 2)
+            networkRetry.start();
+    }
     onLyricTrackKeyChanged: {
+        retryCount = 0;
         if (lyricsKey !== lyricTrackKey) {
             lyricsDeadline.stop();
             cancelLyricsRequest();
@@ -251,9 +502,8 @@ PlasmoidItem {
             showLyricsResult({ mode: "idle", lines: [] });
         }
         lyricFollowing = true;
-        Qt.callLater(lookUpLyrics);
+        lyricDelayTimer.restart();
     }
-    onFetchLyricsChanged: Qt.callLater(lookUpLyrics)
     Component.onDestruction: cancelLyricsRequest()
 
     Timer {
@@ -267,7 +517,7 @@ PlasmoidItem {
 
     function showLyricsResult(data) {
         lyricsPhase = data.mode;
-        lines = data.lines;
+        originalLines = data.lines;
         syncLine();
     }
 
@@ -282,13 +532,31 @@ PlasmoidItem {
             }
             return;
         }
-        if (key === lyricsKey)
+        if (mediaSource.pending && !localMedia.lyrics && mediaDeadline.running)
+            return;
+        if (localMedia.lyrics) {
+            const local = Lyrics.decode({ syncedLyrics: localMedia.lyrics }, length / 1000000);
+            if (local.mode === "line" || local.mode === "word") {
+                lyricsDeadline.stop();
+                cancelLyricsRequest();
+                lyricsKey = key;
+                showLyricsResult(local);
+                return;
+            }
+        }
+        if (key === lyricsKey && lyricsPhase !== "error"
+            && !(lyricsPhase === "missing" && cache[key]?.expires <= Date.now()))
             return;
         lyricsDeadline.stop();
         cancelLyricsRequest();
         lyricsKey = key;
-        if (key in cache) {
+        if (key in cache && (!cache[key].expires || cache[key].expires > Date.now())) {
             showLyricsResult(cache[key]);
+            return;
+        }
+        const saved = diskLyrics(key);
+        if (saved && Array.isArray(saved.lines)) {
+            showLyricsResult(saved);
             return;
         }
         showLyricsResult({ mode: "loading", lines: [] });
@@ -302,8 +570,15 @@ PlasmoidItem {
             if (result.mode === "missing" && failed)
                 result.mode = "error";
             else {
+                if (result.mode === "missing")
+                    result.expires = Date.now() + 300000;
+                const previous = cachedKeys.indexOf(key);
+                if (previous >= 0)
+                    cachedKeys.splice(previous, 1);
                 if (cachedKeys.length >= 24)
                     delete cache[cachedKeys.shift()];
+                if (result.lines.length)
+                    diskLyrics(key, result);
                 cache[key] = result;
                 cachedKeys.push(key);
             }
@@ -311,14 +586,7 @@ PlasmoidItem {
         };
 
         // Browsers often expose "Artist - Track (Official Video)" as the title.
-        let title = track, performer = artist;
-        const separator = title.indexOf(" - ");
-        if (separator > 0 && !album) {
-            performer = title.slice(0, separator);
-            title = title.slice(separator + 3);
-        }
-        title = Lyrics.tidy(title) || track;
-        performer = Lyrics.tidy(performer);
+        const title = song.title, performer = song.artist;
         const search = fallback => {
             const encodedTitle = encodeURIComponent(title);
             const encodedArtist = performer ? "&artist_name=" + encodeURIComponent(performer) : "";
@@ -381,17 +649,23 @@ PlasmoidItem {
         if (!canSeek || !isFinite(position))
             return;
         const target = Math.round(Math.max(0, length > 0 ? Math.min(length, position) : position));
+        lyricFollowing = true;
         player.position = target;
         rebase(target);
+        alignClock();
         pollPosition();
     }
 
     function seekLyric(index) {
         const lyric = lines[index];
-        if (!canSeek || !syncedLyrics || !lyric || !lyric.text)
+        if ((!canSeek && !estimatedPosition) || !syncedLyrics || !lyric || !lyric.text)
             return;
         lyricFollowing = true;
-        seekTo(Math.ceil(lyric.t * 1000) + lyricDelay * 1000);
+        const target = Math.max(0, Math.ceil((lyric.t + lyricDelay) * 1000));
+        if (estimatedPosition)
+            rebase(target);
+        else
+            seekTo(target);
     }
 
     function syncLine() {
@@ -405,7 +679,7 @@ PlasmoidItem {
             lineTimer.stop();
             return;
         }
-        const now = (positionNow() - lyricDelay * 1000) / 1000;
+        const now = positionNow() / 1000 - lyricDelay;
         line = Lyrics.indexAt(lines, now);
         const words = line >= 0 && lyricFollowing ? lines[line].words : [];
         lyricWord = Lyrics.indexAt(words, now);
@@ -437,6 +711,7 @@ PlasmoidItem {
             Plasmoid.configuration.layoutVersion = 3;
         }
         // players already fetched by now may have missed the model's insert signals
+        scheduleMedia();
         Qt.callLater(() => playerCount = Math.max(0, mpris.rowCount() - 1));
     }
 
@@ -450,7 +725,7 @@ PlasmoidItem {
         resizable: true
         collapsible: true
         readonly property bool edgeHidden: edgeDock.tuckedAway
-        readonly property bool playbackVisible: frame.visible && !frame.collapsed && !frame.edgeHidden
+        readonly property bool playbackVisible: frame.visible && (!frame.collapsed || artHover.hovered || Plasmoid.configuration.progressRing) && !frame.edgeHidden
             && frame.Window.visibility !== Window.Hidden && frame.Window.visibility !== Window.Minimized
         enabled: !edgeDock.parked && edgeDock.progress === 0
         transform: Translate { x: edgeDock.offsetX; y: edgeDock.offsetY }
@@ -463,6 +738,11 @@ PlasmoidItem {
             unit: frame.u
             duration: Math.round(300 * root.animK)
             tooltips: root.tips
+        }
+        Timer {
+            interval: 30000
+            running: Plasmoid.configuration.autoCollapse && !root.playing && !frame.collapsed && !frame.hovered
+            onTriggered: frame.setCollapsed(true)
         }
         minimumBodySize: Qt.size(144, 240)
         maximumBodySize: Qt.size(1000, 1300)
@@ -490,13 +770,17 @@ PlasmoidItem {
         }
         // a click on an edge grip that never became a resize: while collapsed the whole
         // square is the cover, so it counts as a cover click (the grips lie over its edges)
+        function activateCover() {
+            const action = Plasmoid.configuration.coverClick;
+            if (action === 1 && root.player?.canRaise)
+                root.player.Raise();
+            else if (action !== 2)
+                setCollapsed(!collapsed);
+        }
         onEdgeGripClicked: {
             if (!frame.collapsed)
                 return;
-            if (Plasmoid.configuration.coverClick === 0)
-                frame.setCollapsed(false);
-            else if (Plasmoid.configuration.coverClick === 1 && root.player && root.player.canRaise)
-                root.player.Raise();
+            frame.activateCover();
         }
         // The design is 240 units wide (the reference's proportions) and the box is the
         // drawing (GadgetFrame design), so one scale fits it exactly. Collapsed, the box
@@ -618,6 +902,7 @@ PlasmoidItem {
             // The cover uses a single mask when its corners are rounded.
             Item {
                 id: artArea
+                HoverHandler { id: artHover; enabled: face.collapsed }
                 visible: root.cssOn(["mp-cover"]) && (face.collapsed || frame.coverSize > 0)
                 opacity: root.cssOpacity(["mp-cover"], 1)
                 readonly property real artScale: frame.coverSize / 160 * face.k
@@ -626,98 +911,57 @@ PlasmoidItem {
                 x: face.px(120) - w / 2
                 y: face.collapsed ? (face.height - h) / 2 : face.oy + 31.48 * face.k
                 width: w; height: h
-                readonly property bool hasCover: coverRequest !== "" && cover.status === Image.Ready
-                // What the cover should show now: the player's art first, then -
-                // only for a local art file - the folder artwork beside it, when
-                // the player's art is missing, deleted or not an image at all.
-                // (libkmpris exposes no track URL, so with no artUrl there is no
-                // folder to look in: the note is all that can be shown then.)
-                property int coverStage: 0
-                property int coverRetries: 0
-                readonly property var folderArt: ["cover.jpg", "cover.png", "cover.jpeg", "cover.webp",
-                                                  "folder.jpg", "folder.png", "front.jpg", "album.jpg"]
-                readonly property string artDir: root.art.startsWith("file://") && root.art.lastIndexOf("/") >= 7
-                    ? root.art.slice(0, root.art.lastIndexOf("/") + 1) : ""
-                readonly property string coverRequest: !visible ? ""
-                    : (coverStage > 0 && artDir !== "") ? artDir + (folderArt[coverStage - 1] ?? "") : root.art
-                function resetCover() {
-                    coverStage = 0;
-                    coverRetries = 0;
-                    cover.reloadArt();
-                }
-                function coverFailed() {
-                    if (artDir !== "" && coverStage < folderArt.length)
-                        coverStage++;
-                    else if (coverRetries < 2) {   // the art file may appear a moment later
-                        coverRetries++;
-                        coverRetry.restart();
-                    }
-                }
+                readonly property bool hasCover: cover.status === Image.Ready
                 Connections {
                     target: root
-                    function onArtChanged() { artArea.resetCover(); }
-                    function onPlaybackTrackKeyChanged() { artArea.resetCover(); }
-                    function onPlayerChanged() { artArea.resetCover(); }
+                    function onTrackChanged() {
+                        if (cover.artwork.startsWith("file:") || cover.artwork.startsWith("/"))
+                            cover.resetCover();
+                    }
+                    function onPlayerChanged() { cover.resetCover(); }
                 }
-                Timer {
-                    id: coverRetry
-                    interval: 1500
-                    onTriggered: cover.reloadArt()
-                }
-                readonly property real corner: face.collapsed ? 14 * face.k : 0
+
                 readonly property real coverRadius: root.cssNumber(["mp-cover"], "border-radius", 6.67) * face.k
-                readonly property bool maskCover: visible && !face.collapsed && hasCover && coverRadius > 0
+                readonly property bool maskCover: GraphicsInfo.api !== GraphicsInfo.Software
+                    && visible && !face.collapsed && hasCover && coverRadius > 0
 
                 Rectangle {
                     visible: !face.collapsed
                     anchors.fill: parent
                     anchors.margins: -2 * face.k
-                    radius: artArea.coverRadius + 2 * face.k
+                    radius: artArea.hasCover && !artArea.maskCover ? 2 * face.k : artArea.coverRadius + 2 * face.k
                     color: "transparent"
                     border.color: "#9bc4e2f4"
                     border.width: Math.max(1, face.k)
                 }
                 Item { // the photo and the note, cut to the card's round corners (not when collapsed)
                     id: artPic
+                    clip: true
                     anchors.fill: parent
                     layer.enabled: artArea.maskCover
                     layer.effect: MultiEffect {
                         maskEnabled: true
                         maskSource: artMask
                     }
-                    Image {
+                    CoverImage {
                         id: cover
                         anchors.fill: parent
-                        // Loaded by hand, not bound: a track change can reuse the
-                        // very same art URL with new contents (a cache file or
-                        // temp art overwritten in place), which a bound source -
-                        // and the pixmap cache - would never notice. reloadArt()
-                        // clears and reassigns, and cache:false keeps the global
-                        // pixmap cache out of it.
-                        property string wanted: artArea.coverRequest
-                        source: ""
-                        cache: false
-                        fillMode: Image.PreserveAspectCrop
-                        asynchronous: true
-                        smooth: true
+                        readonly property string archiveUrl: Plasmoid.configuration.onlineCovers && root.localMedia.release
+                            ? "https://coverartarchive.org/release/" + root.localMedia.release + "/front" : ""
+                        artwork: String(root.player?.artUrl || root.localMedia.cover || archiveUrl)
+                        fallback: root.localMedia.cover && root.localMedia.cover !== artwork
+                            ? root.localMedia.cover : archiveUrl
+                        thumbnail: root.localMedia.thumbnail || ""
+                        // The standard 4:3 YouTube thumbnail encloses a 16:9 frame.
+                        scale: thumbnail && source.toString() === thumbnail ? 4 / 3 : 1
+                        active: artArea.visible
                         mipmap: !root.lightest
-                        sourceSize: Qt.size(427, 434)
                         visible: artArea.hasCover
-                        function reloadArt() {
-                            source = "";
-                            Qt.callLater(function() { cover.source = cover.wanted; });
-                        }
-                        Component.onCompleted: reloadArt()
-                        onWantedChanged: reloadArt()
-                        onStatusChanged: {
-                            if (status === Image.Error)
-                                artArea.coverFailed();
-                        }
                     }
                     NoteArt {
                         anchors.fill: parent
                         visible: !artArea.hasCover
-                        radius: face.collapsed ? artArea.corner : artArea.coverRadius
+                        radius: face.collapsed ? 0 : artArea.coverRadius
                         opacity: 1
                     }
                 }
@@ -739,10 +983,7 @@ PlasmoidItem {
                         hoverEnabled: true
                         cursorShape: Plasmoid.configuration.coverClick === 2 ? Qt.ArrowCursor : Qt.PointingHandCursor
                         onClicked: {
-                            if (Plasmoid.configuration.coverClick === 0)
-                                frame.setCollapsed(!frame.collapsed);
-                            else if (Plasmoid.configuration.coverClick === 1 && root.player && root.player.canRaise)
-                                root.player.Raise();
+                            frame.activateCover();
                         }
                     }
                 }
@@ -771,6 +1012,30 @@ PlasmoidItem {
                 }
                 MouseArea { // collapsed: the cover click, plus a tooltip clamped inside the square
                     id: coverHover
+                    acceptedButtons: Qt.LeftButton | Qt.MiddleButton | (root.multiplePlayers ? Qt.RightButton : 0)
+                    Controls.Menu {
+                        id: playerMenu
+                        Controls.MenuItem {
+                            text: i18n("Automatic player selection")
+                            onTriggered: mpris.currentIndex = 0
+                        }
+                        Controls.MenuItem {
+                            text: i18n("Next player")
+                            onTriggered: mpris.currentIndex = mpris.currentIndex % Math.max(1, root.playerCount) + 1
+                        }
+                    }
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.Button
+                    Accessible.name: root.track || i18n("Media Player")
+                    Accessible.onPressAction: frame.activateCover()
+                    Keys.onSpacePressed: root.togglePlayback()
+                    Keys.onReturnPressed: frame.setCollapsed(false)
+                    onWheel: wheel => {
+                        if (root.canVolume && wheel.angleDelta.y)
+                            root.changeVolume(Math.sign(wheel.angleDelta.y));
+                        else
+                            wheel.accepted = false;
+                    }
                     visible: face.collapsed
                     enabled: visible
                     anchors.fill: parent
@@ -778,7 +1043,7 @@ PlasmoidItem {
                     cursorShape: Plasmoid.configuration.coverClick === 2 ? Qt.ArrowCursor : Qt.PointingHandCursor
                     property bool tipShown: false
                     onContainsMouseChanged: {
-                        if (containsMouse)
+                        if (containsMouse && root.tips)
                             tipDelay.restart();
                         else {
                             tipShown = false;
@@ -790,21 +1055,103 @@ PlasmoidItem {
                         interval: 500
                         onTriggered: coverHover.tipShown = true
                     }
-                    onClicked: {
-                        if (Plasmoid.configuration.coverClick === 0)
+                    onClicked: mouse => {
+                        if (mouse.button === Qt.RightButton)
+                            playerMenu.popup();
+                        else if (mouse.button === Qt.MiddleButton)
+                            root.togglePlayback();
+                        else
+                            frame.activateCover();
+                    }
+                    onDoubleClicked: mouse => {
+                        if (mouse.button === Qt.LeftButton)
                             frame.setCollapsed(false);
-                        else if (Plasmoid.configuration.coverClick === 1 && root.player && root.player.canRaise)
-                            root.player.Raise();
+                    }
+                }
+                Rectangle {
+                    visible: face.collapsed && !Plasmoid.configuration.progressRing && artHover.hovered && root.length > 0
+                    anchors.bottom: parent.bottom
+                    height: Math.max(2, 3 * face.k)
+                    width: parent.width * root.fraction
+                    color: artArea.progressColor
+                }
+                Kirigami.ImageColors {
+                    id: palette
+                    source: Plasmoid.configuration.coverAccent && artArea.hasCover && !root.lightest ? cover : null
+                }
+                readonly property color progressColor: palette.source ? palette.highlight : "#75ccff"
+                Shape {
+                    anchors.fill: parent
+                    visible: face.collapsed && Plasmoid.configuration.progressRing && root.length > 0
+                    ShapePath {
+                        strokeColor: artArea.progressColor
+                        strokeWidth: Math.max(2, 3 * face.k)
+                        fillColor: "transparent"
+                        capStyle: ShapePath.RoundCap
+                        PathAngleArc {
+                            centerX: artArea.width / 2
+                            centerY: artArea.height / 2
+                            radiusX: Math.max(0, centerX - 4 * face.k)
+                            radiusY: radiusX
+                            startAngle: -90
+                            sweepAngle: face.collapsed && Plasmoid.configuration.progressRing ? root.fraction * 360 : 0
+                        }
+                    }
+                }
+                Timer {
+                    id: banner
+                    interval: 2800
+                }
+                Connections {
+                    target: root
+                    function onTrackChanged() {
+                        if (face.collapsed && root.track && !root.lightest && Plasmoid.configuration.trackBanner)
+                            banner.restart();
+                    }
+                }
+                Row {
+                    id: smallButtons
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 5
+                    visible: face.collapsed && Plasmoid.configuration.compactControls
+                             && artHover.hovered && !!root.player
+                    HoverHandler { id: buttonHover }
+                    Repeater {
+                        model: 3
+                        delegate: Controls.ToolButton {
+                            required property int index
+                            width: Math.min(32, artArea.width / 3)
+                            height: width
+                            enabled: !!root.player && (index === 0 ? root.player.canGoPrevious
+                                : index === 2 ? root.player.canGoNext : root.playing ? root.player.canPause : root.player.canPlay)
+                            icon.name: index === 0 ? "media-skip-backward" : index === 2 ? "media-skip-forward"
+                                : root.playing ? "media-playback-pause" : "media-playback-start"
+                            Accessible.name: index === 0 ? i18n("Previous") : index === 2 ? i18n("Next")
+                                : root.playing ? i18n("Pause") : i18n("Play")
+                            background: Rectangle { color: parent.hovered ? "#ce428ec2" : "#bb142c42"; radius: 4 }
+                            icon.color: "white"
+                            onClicked: {
+                                if (index === 0)
+                                    root.player.Previous();
+                                else if (index === 2)
+                                    root.player.Next();
+                                else
+                                    root.togglePlayback();
+                            }
+                        }
                     }
                 }
                 Rectangle { // the collapsed cover's tooltip, kept inside the square
-                    visible: face.collapsed && coverHover.tipShown && !!root.player
+                    visible: root.tips && face.collapsed && (coverHover.tipShown || banner.running) && !!root.player
+                             && !buttonHover.hovered
                     z: 10
-                    x: Math.max(0, Math.min(artArea.width - width, coverHover.mouseX + 12))
-                    y: coverHover.mouseY + 16 + height <= artArea.height
+                    x: banner.running ? (artArea.width - width) / 2 : Math.max(0, Math.min(artArea.width - width, coverHover.mouseX + 12))
+                    y: smallButtons.visible || banner.running ? 1 : coverHover.mouseY + 16 + height <= artArea.height
                         ? coverHover.mouseY + 16 : Math.max(0, coverHover.mouseY - height - 10)
                     width: Math.min(Math.max(tipMain.implicitWidth, tipSub.implicitWidth) + 16, artArea.width - 2)
-                    height: tipCol.implicitHeight + 12
+                    height: Math.min(artArea.height, tipCol.implicitHeight + 12)
+                    clip: true
                     radius: Math.max(3, 6 * face.k)
                     color: "#e8253547"
                     border.color: "#94c3def2"
@@ -817,7 +1164,7 @@ PlasmoidItem {
                             id: tipMain
                             width: parent.width
                             elide: Text.ElideRight
-                            text: root.track || root.playerIdentity
+                            text: root.displayTitle || root.playerIdentity
                             textFormat: Text.PlainText
                             color: "#f2f8ff"
                             font.pixelSize: Math.max(9, 11 * face.k)
@@ -839,7 +1186,28 @@ PlasmoidItem {
 
             // ------------------------------------- the title, the artist
             Text {
+                id: titleLabel
                 readonly property var names: ["mp-title", "mp-text"]
+                HoverHandler { id: titleHover }
+                readonly property bool scrolling: Plasmoid.configuration.scrollTitles && titleHover.hovered
+                    && !root.lightest && root.animK > 0 && titleMetrics.advanceWidth > width
+                TextMetrics { id: titleMetrics; text: titleLabel.text; font: titleLabel.font }
+                clip: scrolling
+                property real offset: 0
+                leftPadding: -offset
+                SequentialAnimation on offset {
+                    running: titleLabel.scrolling
+                    loops: Animation.Infinite
+                    PauseAnimation { duration: 500 }
+                    NumberAnimation {
+                        from: 0
+                        to: Math.max(0, titleMetrics.advanceWidth - titleLabel.width)
+                        duration: Math.max(1000, to * 30)
+                    }
+                    PauseAnimation { duration: 900 }
+                    NumberAnimation { to: 0; duration: 240 }
+                    onStopped: titleLabel.offset = 0
+                }
                 readonly property real fs: root.cssNumber(names, "font-size", Plasmoid.configuration.titleSize)
                 visible: !face.collapsed && Plasmoid.configuration.showTitle && root.cssOn(names)
                 x: face.px(18); y: face.controlY(198.9)
@@ -847,14 +1215,14 @@ PlasmoidItem {
                 // two lines fit even at the smallest scale, without reaching the artist line below
                 height: Math.min(Math.max(31 * face.k, 2 * lineHeight), 34.4 * face.k)
                 textFormat: Text.PlainText
-                horizontalAlignment: root.alignOf(root.cssAlign(names, root.metadataAlignName))
-                verticalAlignment: Text.AlignTop
-                wrapMode: Text.WordWrap
+                horizontalAlignment: scrolling ? Text.AlignLeft : root.alignOf(root.cssAlign(names, root.metadataAlignName))
+                verticalAlignment: Text.AlignVCenter
+                wrapMode: scrolling ? Text.NoWrap : Text.WordWrap
                 maximumLineCount: 2
-                elide: Text.ElideRight
+                elide: scrolling ? Text.ElideNone : Text.ElideRight
                 lineHeightMode: Text.FixedHeight
                 lineHeight: Math.max(11, 14.8 * face.k * fs / 13)
-                text: root.player ? (root.track || root.player.identity) : i18n("No media playing")
+                text: root.player ? (root.displayTitle || root.player.identity) : i18n("No media playing")
                 color: root.cssColour(names, ["color"], Plasmoid.configuration.textColour)
                 font.family: root.cssFamily(names, root.fontName)
                 font.pixelSize: Math.max(10, fs * face.k)
@@ -888,6 +1256,8 @@ PlasmoidItem {
                 width: 30 * face.k; height: 10 * face.k
                 horizontalAlignment: root.alignOf(root.cssAlign(names, "left"))
                 verticalAlignment: Text.AlignTop
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: 6
                 text: root.player ? root.timeText(seekBar.scrubbing ? seekBar.ratio * root.length : root.shownPos) : ""
                 color: root.cssColour(names, ["color"], Plasmoid.configuration.textColour)
                 font.family: root.cssFamily(names, root.fontName)
@@ -903,7 +1273,20 @@ PlasmoidItem {
                 width: 30 * face.k; height: 10 * face.k
                 horizontalAlignment: root.alignOf(root.cssAlign(names, "right"))
                 verticalAlignment: Text.AlignTop
-                text: root.player && root.length > 0 ? root.timeText(root.length) : ""
+                id: endTime
+                property bool remaining: false
+                readonly property real preview: seekBar.scrubbing ? seekBar.ratio * root.length : root.shownPos
+                text: !root.player || root.length <= 0 ? "" : remaining
+                    ? "−" + root.timeText(root.length - preview) : root.timeText(root.length)
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: 6
+                MouseArea {
+                    anchors.fill: parent
+                    anchors.margins: -2 * face.k
+                    enabled: root.length > 0
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: endTime.remaining = !endTime.remaining
+                }
                 color: root.cssColour(names, ["color"], Plasmoid.configuration.textColour)
                 font.family: root.cssFamily(names, root.fontName)
                 font.pixelSize: Math.max(8, root.cssNumber(names, "font-size", Plasmoid.configuration.timeSize) * face.k)
@@ -972,6 +1355,22 @@ PlasmoidItem {
 
             MouseArea {
                 id: seekBar
+                activeFocusOnTab: true
+                Accessible.role: Accessible.Slider
+                Accessible.name: i18n("Playback position")
+                Accessible.description: root.timeText(root.shownPos) + " / " + root.timeText(root.length)
+                function step(seconds) { root.seekTo(root.positionNow() + seconds * 1000000); }
+                Accessible.onIncreaseAction: step(5)
+                Accessible.onDecreaseAction: step(-5)
+                Keys.onLeftPressed: step(-5)
+                Keys.onRightPressed: step(5)
+                Keys.onPressed: event => {
+                    if (event.key === Qt.Key_Home) {
+                        root.seekTo(0);
+                        event.accepted = true;
+                    }
+                }
+                Keys.onSpacePressed: root.togglePlayback()
                 visible: !face.collapsed && root.canSeek && root.length > 0
                          && (root.cssOn(["mp-track"]) || root.cssOn(["mp-bar"]))
                 x: face.px(40); y: face.controlY(259.5) - height / 2
@@ -995,7 +1394,24 @@ PlasmoidItem {
                 }
                 onCanceled: playerAtPress = null
                 Rectangle {
-                    visible: seekBar.containsMouse || seekBar.pressed
+                    visible: root.tips && (seekBar.scrubbing || seekBar.containsMouse)
+                    x: Math.max(0, Math.min(parent.width - width, parent.width * seekBar.ratio - width / 2))
+                    anchors.bottom: parent.top
+                    radius: 4 * face.k
+                    width: previewTime.implicitWidth + 12 * face.k
+                    height: previewTime.implicitHeight + 6 * face.k
+                    color: "#f01a3249"
+                    border.color: "#88add7ef"
+                    Text {
+                        id: previewTime
+                        anchors.centerIn: parent
+                        text: root.timeText(seekBar.ratio * root.length)
+                        font.pixelSize: Math.max(10, 11 * face.k)
+                        color: "white"
+                    }
+                }
+                Rectangle {
+                    visible: seekBar.containsMouse || seekBar.pressed || seekBar.activeFocus
                     // previews the pointer while hovering; follows the played position otherwise
                     x: Math.max(0, Math.min(parent.width - width,
                         (seekBar.containsMouse ? seekBar.ratio : playedPart.progress) * parent.width - width / 2))
@@ -1143,7 +1559,7 @@ PlasmoidItem {
                     Glow {
                         anchors.centerIn: parent
                         width: skip.width * 1.5; height: skip.height * 2.4
-                        visible: hit.containsMouse && skip.go && !root.lightest
+                        visible: (hit.containsMouse || hit.activeFocus) && skip.go && !root.lightest
                         strength: hit.pressed ? 1 : 0.6
                     }
                     Rectangle { // dimmed, not hidden, when there is nothing to press
@@ -1154,11 +1570,21 @@ PlasmoidItem {
                     }
                     MouseArea {
                         id: hit
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.Button
+                        Accessible.name: modelData ? i18n("Next") : i18n("Previous")
+                        Accessible.onPressAction: activate()
+                        Keys.onReturnPressed: activate()
+                        Keys.onSpacePressed: activate()
+                        function activate() {
+                            if (skip.go && root.player)
+                                modelData ? root.player.Next() : root.player.Previous();
+                        }
                         anchors.fill: parent
                         hoverEnabled: true
                         enabled: skip.go
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: modelData ? root.player.Next() : root.player.Previous()
+                        onClicked: activate()
                     }
                 }
             }
@@ -1179,7 +1605,7 @@ PlasmoidItem {
                 Rectangle {
                     anchors.fill: parent
                     radius: width / 2
-                    border.color: playArea.containsMouse ? "#d5f7ff" : "#a1bddd"
+                    border.color: playArea.containsMouse || playArea.activeFocus ? "#d5f7ff" : "#a1bddd"
                     border.width: Math.max(1, face.k)
                     gradient: Gradient {
                         GradientStop { position: 0; color: "#91c5e6" }
@@ -1191,7 +1617,7 @@ PlasmoidItem {
                 Glow { // lit from below, under the pointer only
                     x: orb.width * 0.1; y: orb.height * 0.55
                     width: orb.width * 0.8; height: orb.height * 0.5
-                    visible: playArea.containsMouse && orb.enabled && !root.lightest
+                    visible: (playArea.containsMouse || playArea.activeFocus) && orb.enabled && !root.lightest
                     color: root.cssColour(["mp-glow"], ["color"], root.glowColour)
                     strength: playArea.pressed ? 1 : 0.6
                 }
@@ -1227,6 +1653,12 @@ PlasmoidItem {
                 }
                 MouseArea {
                     id: playArea
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.Button
+                    Accessible.name: root.playing ? i18n("Pause") : i18n("Play")
+                    Accessible.onPressAction: root.togglePlayback()
+                    Keys.onSpacePressed: root.togglePlayback()
+                    Keys.onReturnPressed: root.togglePlayback()
                     // a slightly generous square around the round orb: no dead corners
                     anchors.centerIn: parent
                     width: parent.width + 4 * face.k; height: parent.height + 4 * face.k
@@ -1245,7 +1677,7 @@ PlasmoidItem {
                 Rectangle { // the button's glass, like the skip boxes
                     anchors.fill: parent
                     radius: 4 * face.k
-                    border.color: volBtn.containsMouse ? "#d5f7ff" : "#a6c2e2"
+                    border.color: volBtn.containsMouse || volBtn.activeFocus ? "#d5f7ff" : "#a6c2e2"
                     border.width: Math.max(1, 0.4 * face.k)
                     gradient: Gradient {
                         GradientStop { position: 0; color: "#52779a" }
@@ -1295,6 +1727,16 @@ PlasmoidItem {
                 }
                 MouseArea {
                     id: volBtn
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.Button
+                    Accessible.name: volCluster.muted ? i18n("Unmute") : i18n("Mute")
+                    Accessible.description: i18n("Volume: %1%", Math.round(root.volume * 100))
+                    Accessible.onPressAction: root.toggleMute()
+                    Keys.onSpacePressed: root.toggleMute()
+                    Keys.onReturnPressed: root.toggleMute()
+                    Keys.onUpPressed: root.changeVolume(1)
+                    Keys.onDownPressed: root.changeVolume(-1)
+                    onWheel: wheel => root.changeVolume(Math.sign(wheel.angleDelta.y))
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
@@ -1302,7 +1744,15 @@ PlasmoidItem {
                 }
                 Item { // the slider flyout, above the button (its area bridges down to the button)
                     id: volPop
-                    visible: volBtn.containsMouse || volArea.containsMouse
+                    Controls.Label {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.bottom: parent.top
+                        text: Math.round(root.volume * 100) + "%"
+                        color: "white"
+                        padding: 3
+                        background: Rectangle { color: "#ee193047"; radius: 4 }
+                    }
+                    visible: volBtn.containsMouse || volArea.containsMouse || volArea.pressed || volBtn.activeFocus
                     x: -84 * face.k; y: -40 * face.k
                     width: 115 * face.k; height: 44 * face.k
                     z: 20
@@ -1337,11 +1787,14 @@ PlasmoidItem {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
+                        property var targetPlayer: null
+                        onReleased: targetPlayer = null
+                        onCanceled: targetPlayer = null
                         function setFromX(mx) {
-                            if (root.canVolume)
+                            if (root.canVolume && root.player === targetPlayer)
                                 root.player.volume = Math.max(0, Math.min(1, (mx - 12 * face.k) / (91 * face.k)));
                         }
-                        onPressed: mouse => { if (mouse.y < 32 * face.k) setFromX(mouse.x) }
+                        onPressed: mouse => { targetPlayer = root.player; if (mouse.y < 32 * face.k) setFromX(mouse.x) }
                         onPositionChanged: mouse => { if (pressed && mouse.y < 32 * face.k) setFromX(mouse.x) }
                     }
                 }
@@ -1389,10 +1842,7 @@ PlasmoidItem {
                 anchors.fill: parent
                 cursorShape: Plasmoid.configuration.coverClick === 2 ? Qt.ArrowCursor : Qt.PointingHandCursor
                 onClicked: {
-                    if (Plasmoid.configuration.coverClick === 0)
-                        frame.setCollapsed(false);
-                    else if (Plasmoid.configuration.coverClick === 1 && root.player && root.player.canRaise)
-                        root.player.Raise();
+                    frame.activateCover();
                 }
             }
         }

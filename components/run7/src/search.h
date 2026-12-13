@@ -22,6 +22,12 @@ typedef enum
     KIND_INPUT,
     KIND_TAB,
     KIND_DOCUMENT,
+    KIND_WORKSPACE,
+    KIND_WORKFLOW,
+    KIND_DESKTOP_ACTION,
+    KIND_OPEN_WITH,
+    KIND_INFO,
+    KIND_PREVIEW,
 } Kind;
 
 typedef struct Runner Runner;
@@ -36,6 +42,7 @@ typedef struct
     int score;               // within its category
     int category_relevance;  // KRunner's, for categories past programs and settings
     int position;            // PDF page, or negative text line
+    char *argument;          // desktop action or application for Open With
 } Result;
 
 typedef struct Query Query;
@@ -44,10 +51,19 @@ typedef void (*QueryChanged)(Query *query, void *data);
 // The local results are there at once; changed tells of the runners' answers
 Query *query_new(const char *text, QueryChanged changed, void *data);
 Query *query_action(const char *title, const char *subtitle, const char *command);
+// With no name, list the saved workspaces or workflows.
+Query *query_saved(Kind kind, const char *name);
+Query *query_result_actions(const Result *selected);
+void query_add_favorites(Query *query);
+bool result_can_pin(const Result *result);
+bool result_is_pinned(const Query *query, const Result *result);
+bool query_toggle_pin(Query *query, const Result *result);
 void query_add_action(Query *query, const char *title, const char *detail, const char *icon,
     const char *command, bool input);
 void query_add_tab(Query *query, const char *title, const char *url, const char *target);
 void query_add_document(Query *query, const char *path, const char *snippet, int position);
+void query_add_path(Query *query, const char *path);
+void query_add_notice(Query *query, const char *title, const char *detail);
 GPtrArray *query_results(Query *query);
 bool query_pending(Query *query);
 void query_free(Query *query);

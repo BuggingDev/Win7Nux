@@ -46,6 +46,7 @@ import org.kde.taskmanager as TaskManager
 
 Item {
     id: flyout
+    readonly property bool turkish: Qt.locale().name.startsWith("tr")
 
     // Read by AeroThemePlasma's tray to size its popup
     property int flyoutIntendedWidth: 290
@@ -62,7 +63,6 @@ Item {
 
     // Rows of the Applications list: { key, label, icon, streams }
     property var rows: []
-    property string rowsSignature: ""
     // What the flyout remembers: key -> { aliases, name, icon, volume, muted,
     // pending (set while silent, for the next stream), seen }
     property var memory: ({})
@@ -81,10 +81,31 @@ Item {
         } catch (e) {
             memory = {};
         }
-        rebuild();
+        scheduleRebuild();
     }
 
-    function saveMemory() {
+    // Apply changes to PulseAudio and the visible controls immediately. Only
+    // serialize the settings once the drag or burst of wheel events ends.
+    property bool memoryDirty: false
+    Timer {
+        id: saveTimer
+        interval: 250
+        onTriggered: flyout.flushMemory()
+    }
+    function queueSave() {
+        memoryDirty = true;
+        if (!pressedSliders) {
+            saveTimer.restart();
+        }
+    }
+    onVisibleChanged: if (!visible) flushMemory()
+    Component.onDestruction: flushMemory()
+
+    function flushMemory() {
+        if (!memoryDirty) {
+            return;
+        }
+        memoryDirty = false;
         const keys = Object.keys(memory);
         if (keys.length > 64) {
             keys.sort((a, b) => (memory[b].seen || 0) - (memory[a].seen || 0));
@@ -94,7 +115,6 @@ Item {
         }
         store.remembered = JSON.stringify(memory);
         store.sync();
-        memoryRevision++;
     }
 
     // Names that say nothing about which application it is
@@ -166,16 +186,14 @@ Item {
         if (s.client && s.client.name && s.client.name !== "pipewire-media-session") {
             return s.client.name;
         }
-        return s.name ? s.name : i18n("Unknown application");
+        return s.name || (turkish ? "Bilinmeyen uygulama" : i18n("Unknown application"));
     }
 
-    Timer {
-        id: rebuildTimer
-        interval: 150
-        onTriggered: flyout.rebuild()
-    }
     function scheduleRebuild() {
-        rebuildTimer.restart();
+        pendingRebuild = true;
+        if (!pressedSliders) {
+            Qt.callLater(flyout.rebuild);
+        }
     }
 
     // Sliders held down. The list is not rebuilt meanwhile: a row added or
@@ -183,8 +201,11 @@ Item {
     // next click would land on another line (another stream).
     property int pressedSliders: 0
     onPressedSlidersChanged: {
-        if (pressedSliders === 0 && pendingRebuild) {
-            scheduleRebuild();
+        if (pressedSliders > 0) {
+            saveTimer.stop();
+        } else {
+            if (pendingRebuild) scheduleRebuild();
+            if (memoryDirty) saveTimer.restart();
         }
     }
     property bool pendingRebuild: false
@@ -214,17 +235,20 @@ Item {
         for (let i = 0; i < windowItems.count; i++) {
             const w = windowItems.objectAt(i);
             if (w && w.isWindow) {
-                const names = windowNames(w);
+                const aliases = windowNames(w);
+                const names = aliases.slice();
                 if (w.pid > 0) {
                     names.push("pid:" + w.pid);
                 }
-                items.push({ kind: "w", w: w, names: names });
+                items.push({ kind: "w", w, names, aliases });
             }
         }
         for (let i = 0; i < streamItems.count; i++) {
             const s = streamItems.objectAt(i);
+            if (s) s.primaryKey = "";
             if (s && s.stream && !isEventSound(s)) {
-                const names = streamNames(s);
+                const aliases = streamNames(s);
+                const names = aliases.slice();
                 const pid = streamProps(s)["application.process.id"];
                 if (pid) {
                     names.push("pid:" + pid);
@@ -232,7 +256,7 @@ Item {
                 if (names.length === 0) {
                     names.push("stream:" + s.stream.index);
                 }
-                items.push({ kind: "s", s: s, names: names });
+                items.push({ kind: "s", s, names, aliases });
             }
         }
         for (const key in memory) {
@@ -274,19 +298,15 @@ Item {
             }
             const live = grp.s.map(it => it.s);
             if (!key) {
-                key = live.map(s => streamNames(s)[0]).find(n => n) || "";
+                key = grp.s.find(it => it.aliases.length)?.aliases[0] || "";
             }
             if (key && live.length) {
                 const e = memory[key] = memory[key] || { aliases: [] };
                 const aliases = e.aliases.slice();
-                for (const s of live) {
-                    for (const n of streamNames(s)) {
-                        if (aliases.indexOf(n) < 0) aliases.push(n);
-                    }
-                }
-                for (const it of grp.w) {
-                    for (const n of windowNames(it.w)) {
-                        if (aliases.indexOf(n) < 0) aliases.push(n);
+                // PIDs and stream indices are temporary, never save them.
+                for (const it of grp.s.concat(grp.w)) {
+                    for (const n of it.aliases) {
+                        if (!aliases.includes(n)) aliases.push(n);
                     }
                 }
                 const name = grp.w.length && grp.w[0].w.appName ? grp.w[0].w.appName : streamLabel(live[0]);
@@ -312,6 +332,7 @@ Item {
                     e.seen = now;
                     changed = true;
                 }
+                live[0].primaryKey = key;
             }
             const e = key ? memory[key] : null;
             result.push({
@@ -324,12 +345,17 @@ Item {
             });
         }
         if (changed) {
-            saveMemory();
+            memoryRevision++;
+            queueSave();
         }
         result.sort((a, b) => a.label.localeCompare(b.label));
-        const signature = JSON.stringify(result.map(r => [r.key, r.label, r.streams.map(s => s.index)]));
-        if (signature !== rowsSignature) {
-            rowsSignature = signature;
+        // Keep delegates alive for unchanged rows, but replace a disconnected
+        // stream even if the audio server reused its numeric index.
+        if (result.length !== rows.length || result.some((r, i) => {
+            const old = rows[i];
+            return old.key !== r.key || old.label !== r.label || old.streams.length !== r.streams.length
+                || r.streams.some((stream, j) => stream !== old.streams[j]);
+        })) {
             rows = result;
         }
     }
@@ -345,11 +371,15 @@ Item {
             return;
         }
         const e = memory[key] = memory[key] || { aliases: [] };
+        if (!silent && Object.keys(change).every(k => e[k] === change[k])) {
+            return;
+        }
         Object.assign(e, change);
         if (silent) {
             e.pending = true;
+            memoryRevision++;
         }
-        saveMemory();
+        queueSave();
     }
 
     // One application: all its live streams, or its remembered volume while silent
@@ -399,6 +429,7 @@ Item {
             onAppIdChanged: flyout.scheduleRebuild()
             onAppNameChanged: flyout.scheduleRebuild()
             onPidChanged: flyout.scheduleRebuild()
+            onLauncherUrlChanged: flyout.scheduleRebuild()
             onIsWindowChanged: flyout.scheduleRebuild()
         }
         onObjectAdded: flyout.scheduleRebuild()
@@ -425,9 +456,18 @@ Item {
             readonly property string iconName: model.IconName || ""
             readonly property real volume: stream ? stream.volume : 0
             readonly property bool muted: stream ? stream.muted : false
+            // Only the first live stream sets the remembered level. A level
+            // change doesn't alter the grouping or order of the rows.
+            property string primaryKey: ""
+            onStreamChanged: {
+                primaryKey = "";
+                flyout.scheduleRebuild();
+            }
             onClientChanged: flyout.scheduleRebuild()
-            onVolumeChanged: flyout.scheduleRebuild()
-            onMutedChanged: flyout.scheduleRebuild()
+            onNameChanged: flyout.scheduleRebuild()
+            onIconNameChanged: flyout.scheduleRebuild()
+            onVolumeChanged: if (stream && primaryKey) flyout.remember(primaryKey, { volume }, false)
+            onMutedChanged: if (stream && primaryKey) flyout.remember(primaryKey, { muted }, false)
         }
         onObjectAdded: flyout.scheduleRebuild()
         onObjectRemoved: flyout.scheduleRebuild()
@@ -541,7 +581,7 @@ Item {
 
         Heading {
             Layout.fillWidth: true
-            text: i18n("Device")
+            text: flyout.turkish ? "Aygıt" : i18n("Device")
         }
 
         Win7NuxMixerRow {
@@ -575,7 +615,7 @@ Item {
             Layout.topMargin: 6
             Layout.bottomMargin: 6
             visible: flyout.sink === null
-            text: i18n("No audio output device")
+            text: flyout.turkish ? "Ses çıkış aygıtı yok" : i18n("No audio output device")
             color: "#5a6779"
             wrapMode: Text.WordWrap
         }
@@ -584,7 +624,7 @@ Item {
             Layout.fillWidth: true
             Layout.topMargin: 5
             visible: flyout.applicationCount > 0
-            text: i18n("Applications")
+            text: flyout.turkish ? "Uygulamalar" : i18n("Applications")
         }
 
         Flickable {
@@ -610,6 +650,15 @@ Item {
                 width: applications.width - (applications.interactive ? 14 : 0)
                 spacing: 1
 
+                // Room for the level bubble over the first line's thumb
+                // (see Win7NuxHSlider): the Flickable clips its content, so
+                // without this the bubble over the first line is cut at the
+                // heading
+                Item {
+                    Layout.fillWidth: true
+                    implicitHeight: 14
+                }
+
                 // Windows 7's mixer lists System Sounds first
                 Repeater {
                     model: systemSounds
@@ -618,7 +667,7 @@ Item {
 
                         Layout.fillWidth: true
                         pulseObject: model.PulseObject
-                        label: i18n("System Sounds")
+                        label: flyout.turkish ? "Sistem Sesleri" : i18n("System Sounds")
                         iconName: "preferences-desktop-sound"
                         fallbackIcon: "audio-volume-high"
                         levelMeter: false

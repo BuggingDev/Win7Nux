@@ -106,7 +106,8 @@ apply_lnf "$CFG/kdedefaults"   # "Defaults" buttons in System Settings stay Wind
 
 for k in font menuFont toolBarFont; do kw --file kdeglobals --group General --key "$k" "$F9"; done
 kw --file kdeglobals --group General --key smallestReadableFont "$F8"
-kw --file kdeglobals --group WM --key activeFont "$F9"
+# Qt wordSpacing adds one pixel per space to match the Win7 caption advances.
+kw --file kdeglobals --group WM --key activeFont "Segoe UI,9,-1,5,400,0,0,0,0,0,0,0,0,1,0,1,,0,0"
 kw --file kdeglobals --group General --key accentColorFromWallpaper false
 kw --file kdeglobals --group Sounds --key Theme "Windows 7"
 kw --file kdeglobals --group Sounds --key Enable true

@@ -160,7 +160,7 @@ main() {
     fi
     msg "$(t 'Updating the system and installing packages' 'Sistem güncelleniyor, paketler kuruluyor')"
     local pkgs=("${W7N_RUN7_PACKAGES[@]}" git extra-cmake-modules unzip qt6-virtualkeyboard qt6-multimedia
-        qt6-5compat qt6-wayland vulkan-headers plasma5support
+        qt6-5compat qt6-wayland vulkan-headers plasma5support python-gobject ffmpeg
         kvantum base-devel plasma-nm plasma-pa plasma-workspace plasma-desktop
         ccache konsole ttf-cascadia-code qt6-tools
         frameworkintegration kcompletion kio kio-extras solid libcups)

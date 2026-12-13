@@ -12,6 +12,14 @@ KCM.SimpleKCM {
     property alias cfg_autoHideIdle: idleHideBox.checked
     property alias cfg_animSpeed: animSlider.value
     property alias cfg_tooltips: tooltipsBox.checked
+    property alias cfg_compactControls: compactControlsBox.checked
+    property alias cfg_autoCollapse: autoCollapseBox.checked
+    property alias cfg_rememberLyrics: rememberLyricsBox.checked
+    property alias cfg_trackBanner: trackBannerBox.checked
+    property alias cfg_coverAccent: coverAccentBox.checked
+    property alias cfg_progressRing: progressRingBox.checked
+    property alias cfg_scrollTitles: scrollTitlesBox.checked
+    property alias cfg_onlineCovers: onlineBox.checked
     property alias cfg_lightest: lightestBox.checked
 
     Kirigami.FormLayout {
@@ -29,6 +37,38 @@ KCM.SimpleKCM {
             id: coverOnlyBox
             Kirigami.FormData.label: i18n("Now:")
             text: i18n("Show only the cover (the layout folded away)")
+        }
+        QQC2.CheckBox {
+            id: compactControlsBox
+            text: i18n("Show playback buttons on cover hover")
+        }
+        QQC2.CheckBox {
+            id: autoCollapseBox
+            text: i18n("Fold to the cover after 30 seconds paused")
+        }
+        QQC2.CheckBox {
+            id: rememberLyricsBox
+            text: i18n("Save up to 64 lyrics locally for offline playback")
+        }
+        QQC2.CheckBox {
+            id: trackBannerBox
+            text: i18n("Show track changes on the folded cover")
+        }
+        QQC2.CheckBox {
+            id: coverAccentBox
+            text: i18n("Use the cover color for playback progress")
+        }
+        QQC2.CheckBox {
+            id: progressRingBox
+            text: i18n("Show a progress ring on the folded cover")
+        }
+        QQC2.CheckBox {
+            id: scrollTitlesBox
+            text: i18n("Scroll long titles on hover")
+        }
+        QQC2.CheckBox {
+            id: onlineBox
+            text: i18n("Search Cover Art Archive by MusicBrainz ID")
         }
         QQC2.CheckBox {
             id: idleHideBox

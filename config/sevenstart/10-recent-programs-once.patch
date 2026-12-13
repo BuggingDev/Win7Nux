@@ -21,7 +21,7 @@
      KickoffListView {
          id: baseView
  
-@@ -111,45 +97,120 @@
+@@ -111,45 +97,117 @@
          model: KItemModels.KSortFilterProxyModel {
              id: sortModel
              sourceModel: recentUsageModel
@@ -51,7 +51,7 @@
 -            function trigger(index, str, ptr) {
 -                if(typeof originalIndexList[index] !== "undefined") {
 -                    sourceModel.trigger(originalIndexList[index], str, ptr);
-+            property var pinnedIds: new Set()
++            property var acceptedRows: new Set()
 +
 +            function desktopId(id) {
 +                const s = id ? id.toString() : "";
@@ -72,21 +72,32 @@
 +                return [desktopId(model.data(index, roles.role("favoriteId"))),
 +                        desktopIdFromUrl(model.data(index, roles.role("url")))].filter(id => id !== "");
 +            }
-+            function updatePinnedIds() {
++            // Build one snapshot per batch of changes. The proxy can ask for
++            // rows in any order, even repeatedly during a partial update.
++            function recentRows() {
 +                const pinned = new Set();
 +                const favorites = globalFavorites;
 +                for (let row = 0; favorites && row < favorites.rowCount(); row++) {
 +                    programIds(favorites, row).forEach(id => pinned.add(id));
 +                }
-+                pinnedIds = pinned;
++                const accepted = new Set();
++                const listed = new Set();
++                const limit = Plasmoid.configuration.numberRows;
++                const count = sourceModel ? sourceModel.rowCount() : 0;
++                for (let row = 0; row < count && accepted.size < limit; row++) {
++                    const ids = programIds(sourceModel, row);
++                    if (!ids.length || ids.some(id => pinned.has(id))) {
++                        continue;
++                    }
++                    if (!ids.some(id => listed.has(id))) {
++                        accepted.add(row);
++                    }
++                    // Even a duplicate may supply a new alias for later rows.
++                    ids.forEach(id => listed.add(id));
++                }
++                return accepted;
 +            }
 +
-+            /*
-+             * Stateless, so it gives the same answer whatever rows the proxy
-+             * re-checks and in whatever order: a row is shown if its program is
-+             * not pinned, no row above it is the same program, and fewer than
-+             * numberRows programs above it are shown.
-+             */
              filterRowCallback: function(source_row, source_parent) {
 -                if(source_row == 0) {
 -                    refreshTimer.start();
@@ -94,10 +105,7 @@
 -                    favoritesFound = 0;
 -                } else {
 -                    refreshTimer.stop();
-+                const ids = programIds(sourceModel, source_row);
-+                if (ids.length === 0 || ids.some(id => pinnedIds.has(id))) {
-+                    return false;
-                 }
+-                }
 -				const FavoriteIdRole = sourceModel.KItemModels.KRoleNames.role("favoriteId");
 -				const favoriteId = sourceModel.data(sourceModel.index(source_row, 0, source_parent), FavoriteIdRole);
 -                var hasFavorite = favoritesIds.idList.indexOf(favoriteId) === -1
@@ -105,21 +113,10 @@
 -                var shouldAccept = hasFavorite && source_row < (Plasmoid.configuration.numberRows+favoritesFound);
 -                if(shouldAccept) {
 -                    originalIndexList.push(source_row);
-+                const listed = new Set();
-+                let shown = 0;
-+                for (let row = 0; row < source_row; row++) {
-+                    const above = programIds(sourceModel, row);
-+                    if (above.length === 0 || above.some(id => pinnedIds.has(id))) {
-+                        continue;
-+                    }
-+                    if (!above.some(id => listed.has(id))) {
-+                        shown++;
-+                    }
-+                    above.forEach(id => listed.add(id));
-                 }
+-                }
 -                return shouldAccept;// - sourceModel.favoritesModel.count;
 -            };
-+                return !ids.some(id => listed.has(id)) && shown < Plasmoid.configuration.numberRows;
++                return !!acceptedRows && acceptedRows.has(source_row);
 +            }
 +
 +            /*
@@ -136,7 +133,7 @@
 +            }
 +            function refilter() {
 +                refilterQueued = false;
-+                updatePinnedIds();
++                acceptedRows = recentRows();
 +                sortModel.invalidateFilter();
 +            }
 +
@@ -154,6 +151,8 @@
 +        function onRowsRemoved() { sortModel.queueRefilter(); }
 +        function onRowsMoved() { sortModel.queueRefilter(); }
 +        function onDataChanged() { sortModel.queueRefilter(); }
++        function onModelReset() { sortModel.queueRefilter(); }
++        function onLayoutChanged() { sortModel.queueRefilter(); }
 +    }
 +    Connections {
 +        target: globalFavorites

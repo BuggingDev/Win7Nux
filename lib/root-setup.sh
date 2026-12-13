@@ -34,6 +34,7 @@ install_tools() {
         revision=$(git -c "safe.directory=$repo" -C "$repo" rev-parse --short HEAD 2>/dev/null || echo local)
     fi
     printf '%s\n' "$revision" >"$W7N_PREFIX/VERSION"
+    install -Dm644 -t "$W7N_PREFIX/config/mpv" "$repo/config/mpv/"{win7nux.lua,import-wmp.py}
     install -D -m 755 "$repo/bin/win7nux" /usr/local/bin/win7nux
 }
 
@@ -114,13 +115,14 @@ stage_gadgets() {
 RUN7_CORE_FILES=(usr/local/bin/run7 usr/local/share/applications/run7.desktop etc/xdg/autostart/run7.desktop)
 RUN7_BROWSER_FILES=(usr/local/libexec/run7-browser-host usr/local/share/run7/browser/io.github.buggingdev.run7.json
     usr/local/share/run7/browser/run7-browser.xpi)
-RUN7_FILES=("${RUN7_CORE_FILES[@]}" "${RUN7_BROWSER_FILES[@]}")
+RUN7_OPTIONAL_FILES=("${RUN7_BROWSER_FILES[@]}" usr/local/bin/run7-actions)
+RUN7_FILES=("${RUN7_CORE_FILES[@]}" "${RUN7_OPTIONAL_FILES[@]}")
 GADGETS=usr/local/share/plasma/plasmoids
 
 sync_addons() { # stage
     local stage=$1 gadget dest file
     local files=("${RUN7_CORE_FILES[@]}")
-    for file in "${RUN7_BROWSER_FILES[@]}"; do
+    for file in "${RUN7_OPTIONAL_FILES[@]}"; do
         if [ -f "$stage/$file" ]; then files+=("$file"); fi
     done
     printf '%s\n' "${files[@]}" |
@@ -131,7 +133,7 @@ sync_addons() { # stage
         [ ! -L "$dest" ] || { warn "gadget destination is a symlink: $dest"; return 1; }
         rsync -rlptc --omit-dir-times --delete -- "$gadget" "$dest/" || return 1
     done
-    for file in "${RUN7_BROWSER_FILES[@]}"; do
+    for file in "${RUN7_OPTIONAL_FILES[@]}"; do
         if [ ! -f "$stage/$file" ]; then rm -f -- "/$file" || return 1; fi
     done
 }

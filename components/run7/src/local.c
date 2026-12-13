@@ -71,16 +71,27 @@ LocalAction *local_action_parse(const char *text)
         return action_new("undo_files", "Undo the last file operation");
     if (word(folded, "run7 komutları", "run7 commands"))
         return action_new("local_help", "Run7 commands");
+    if (word(folded, "araçlar", "tools") || g_str_has_prefix(folded, "araç ") || g_str_has_prefix(folded, "tool "))
+    {
+        const char *arguments = strchr(input, ' ');
+        LocalAction *action = action_new("extra_action", "Local tools");
+        json_object_set_string_member(action->args, "command", arguments ? arguments + 1 : "help");
+        return action;
+    }
     if (word(folded, "seçilenleri arşivle", "zip selection"))
         return action_new("zip_files", "Archive the Explorer selection");
     if (word(folded, "ekrandan metin al", "read text from screen"))
         return action_new("ocr_region", "Read text from a screen region");
     if (word(folded, "bu sekmeyi özetle", "summarize this tab"))
         return action_new("shared_summary", "Summarize the shared tab");
+    if (word(folded, "açık sekmeyi oku", "read active tab") || word(folded, "bu sekmeyi oku", "read this tab"))
+        return action_new("read_browser", "Read the active browser tab");
     if (word(folded, "çalışma alanları", "workspaces"))
         return action_new("workspace_list", "Saved workspaces");
     if (word(folded, "iş akışları", "workflows"))
         return action_new("workflow_list", "Saved workflows");
+    if (word(folded, "iş akışı editörü", "workflow editor"))
+        return action_new("workflow_editor", "Workflow editor");
     if (word(folded, "işe devam et", "resume job"))
         return action_new("resume_job", "Resume a file job");
     if (word(folded, "panodaki bağlantıyı temizle", "clean clipboard link"))
@@ -100,6 +111,12 @@ LocalAction *local_action_parse(const char *text)
     {
         const char *pattern, *tool, *title, *first, *second;
     } forms[] = {
+        { "^(?:run7 ayarlarını dışa aktar|export run7 settings)\\s+(.+)$",
+          "settings_export", "Export Run7 settings", "path", NULL },
+        { "^(?:run7 ayarlarını içe aktar|import run7 settings)\\s+(.+)$",
+          "settings_import", "Import Run7 settings", "path", NULL },
+        { "^(yer imleri|tarayıcı geçmişi|tarayıcı indirmeleri|paylaşılan sayfalarda ara|find bookmarks|browser history|browser downloads|search shared pages)(?:\\s+(.+))?$",
+          "browser_catalog", "Search browser collections", "section", "query" },
         { "^(?:burada\\s+)?([0-9]{1,5})\\s+(?:tane\\s+)?(.+?)\\s+(?:dosyası\\s+)?oluştur$",
           "create_files", "Create files", "count", "name" },
         { "^create\\s+([0-9]{1,5})\\s+(.+?)(?:\\s+files?)?(?:\\s+here)?$",
@@ -148,6 +165,12 @@ LocalAction *local_action_parse(const char *text)
           "workflow_save", "Save a workflow", "definition", NULL },
         { "^(?:iş akışı çalıştır|run workflow)\\s+(.+)$",
           "workflow_run", "Run a saved workflow", "name", NULL },
+        { "^(?:iş akışı düzenle|edit workflow)\\s+(.+)$",
+          "workflow_edit", "Edit a saved workflow", "name", NULL },
+        { "^(?:iş akışı sürümleri|workflow versions)\\s+(.+)$",
+          "workflow_versions", "Workflow versions", "name", NULL },
+        { "^(?:iş akışı sürümüne dön|restore workflow)\\s+([1-9][0-9]*)\\s+(.+)$",
+          "workflow_restore", "Restore a workflow version", "version", "name" },
         { "^(?:işe devam et|resume job)\\s+([0-9a-z-]+)$",
           "resume_job", "Resume a file job", "job_id", NULL },
         { "^(?:panoyu not olarak kaydet|save clipboard as a note)\\s+(.+)$",

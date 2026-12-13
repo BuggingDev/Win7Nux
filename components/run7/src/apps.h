@@ -14,6 +14,7 @@ typedef struct
     char *categories, *mime;  // as the file has them, ;-separated, or NULL
     // Folded for matching (see fold)
     char *f_name, *f_generic, *f_comment, *f_keywords, *f_exec;
+    char **keyword_phrases;  // folded and trimmed when the app list is built
     bool setting;  // a System Settings page
 } App;
 
@@ -25,3 +26,4 @@ GPtrArray *apps_all(void);
 char *fold(const char *text);
 // How well folded text matches a folded query: 0 for not at all, 100 for exactly
 int match_text(const char *text, const char *query);
+bool match_typo(const char *text, const char *query);

@@ -7,8 +7,11 @@
 
 #include "run7.h"
 #include "browser-share.h"
+#include "json.h"
+#include "local.h"
 #include "settings.h"
 #include "svg.h"
+#include "tools.h"
 #include "ui.h"
 
 #include <gio/gio.h>
@@ -33,14 +36,75 @@ enum
     IS_DEFAULT = 8,
 };
 
-static const char Introspection[] = "<node><interface name='" SERVICE "'><method name='Toggle'/></interface></node>";
+static const char Introspection[] = "<node><interface name='" SERVICE "'>"
+    "<method name='Toggle'/>"
+    "<method name='ListWorkflows'><arg type='as' direction='out'/></method>"
+    "<method name='RunWorkflow'><arg type='s' direction='in'/><arg type='b' direction='out'/></method>"
+    "<method name='WorkflowDefinition'><arg type='s' direction='in'/><arg type='s' direction='out'/></method>"
+    "<method name='SaveWorkflow'><arg type='s' direction='in'/><arg type='b' direction='out'/><arg type='s' direction='out'/></method>"
+    "</interface></node>";
+
+static void saved_workflow_reply(JsonObject *result, void *data)
+{
+    bool saved = bool_member(result, "workflow_saved", false);
+    g_dbus_method_invocation_return_value(data, g_variant_new("(bs)", saved, string_member(result, "error", "")));
+    json_object_unref(result);
+}
 
 static void method_call(GDBusConnection *bus, const char *sender, const char *path, const char *interface, const char *method,
                         GVariant *parameters, GDBusMethodInvocation *invocation, gpointer data)
 {
     if (strcmp(method, "Toggle") == 0)
+    {
         ui_toggle();
-    g_dbus_method_invocation_return_value(invocation, NULL);
+        g_dbus_method_invocation_return_value(invocation, NULL);
+    }
+    else if (strcmp(method, "ListWorkflows") == 0)
+    {
+        GVariantBuilder names;
+        g_variant_builder_init(&names, G_VARIANT_TYPE("as"));
+        g_auto(GStrv) groups = settings_groups();
+        for (char **group = groups; group && *group; ++group)
+        {
+            if (!g_str_has_prefix(*group, "Workflow "))
+                continue;
+            g_autofree char *definition = settings_get(*group, "Definition");
+            if (definition)
+                g_variant_builder_add(&names, "s", *group + strlen("Workflow "));
+        }
+        g_dbus_method_invocation_return_value(invocation, g_variant_new("(as)", &names));
+    }
+    else if (strcmp(method, "RunWorkflow") == 0)
+    {
+        const char *name;
+        g_variant_get(parameters, "(&s)", &name);
+        g_dbus_method_invocation_return_value(invocation, g_variant_new("(b)", ui_open_workflow(name)));
+    }
+    else if (strcmp(method, "WorkflowDefinition") == 0)
+    {
+        const char *name;
+        g_variant_get(parameters, "(&s)", &name);
+        g_autofree char *known = *name && strlen(name) <= 100 ? local_workflow_match(name) : NULL;
+        g_autofree char *group = known ? g_strconcat("Workflow ", known, NULL) : NULL;
+        g_autofree char *definition = group ? settings_get(group, "Definition") : NULL;
+        g_dbus_method_invocation_return_value(invocation, g_variant_new("(s)", definition ? definition : ""));
+    }
+    else if (strcmp(method, "SaveWorkflow") == 0)
+    {
+        const char *definition;
+        g_variant_get(parameters, "(&s)", &definition);
+        if (strlen(definition) > 4096)
+        {
+            g_dbus_method_invocation_return_value(invocation, g_variant_new("(bs)", false, "The workflow definition is too long."));
+            return;
+        }
+        g_autoptr(JsonObject) args = json_object_new();
+        json_object_set_string_member(args, "definition", definition);
+        tools_execute_local("workflow_save", args, saved_workflow_reply, invocation);
+    }
+    else
+        g_dbus_method_invocation_return_error(invocation, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD,
+            "Unknown Run7 method: %s", method);
 }
 
 static const GDBusInterfaceVTable vtable = { .method_call = method_call };
@@ -186,6 +250,75 @@ static gboolean quit(gpointer loop)
     return G_SOURCE_REMOVE;
 }
 
+static GVariant *workflow_call(const char *method, const char *argument, const GVariantType *reply_type)
+{
+    g_autoptr(GError) error = NULL;
+    g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &error);
+    g_autoptr(GVariant) reply = bus ? g_dbus_connection_call_sync(bus, SERVICE, OBJECT_PATH, SERVICE,
+        method, argument ? g_variant_new("(s)", argument) : NULL, reply_type,
+        G_DBUS_CALL_FLAGS_NONE, 3000, NULL, &error) : NULL;
+    if (!reply)
+    {
+        fprintf(stderr, "run7: %s\n", error->message);
+        return NULL;
+    }
+    return g_steal_pointer(&reply);
+}
+
+static int workflow_cli(const char *name)
+{
+    g_autoptr(GVariant) reply = workflow_call(name ? "RunWorkflow" : "ListWorkflows", name,
+        name ? G_VARIANT_TYPE("(b)") : G_VARIANT_TYPE("(as)"));
+    if (!reply)
+        return 1;
+    if (name)
+    {
+        gboolean started = false;
+        g_variant_get(reply, "(b)", &started);
+        if (!started)
+            fprintf(stderr, "run7: the workflow is unavailable or Run7 is busy\n");
+        return started ? 0 : 1;
+    }
+    g_auto(GStrv) names = NULL;
+    g_variant_get(reply, "(^as)", &names);
+    for (char **item = names; item && *item; ++item)
+        puts(*item);
+    return 0;
+}
+
+static int edit_workflow_cli(const char *argument, bool save)
+{
+    g_autoptr(GVariant) reply = workflow_call(save ? "SaveWorkflow" : "WorkflowDefinition", argument,
+        save ? G_VARIANT_TYPE("(bs)") : G_VARIANT_TYPE("(s)"));
+    if (!reply)
+        return 1;
+    const char *text;
+    if (save)
+    {
+        gboolean saved;
+        g_variant_get(reply, "(b&s)", &saved, &text);
+        if (!saved)
+            fprintf(stderr, "%s\n", text);
+        return saved ? 0 : 1;
+    }
+    g_variant_get(reply, "(&s)", &text);
+    if (!*text)
+        return 1;
+    puts(text);
+    return 0;
+}
+
+static int read_browser_cli(void)
+{
+    g_autoptr(GCancellable) cancel = g_cancellable_new();
+    g_autoptr(JsonObject) result = browser_read_active(cancel);
+    g_autoptr(JsonNode) node = json_node_new(JSON_NODE_OBJECT);
+    json_node_set_object(node, result);
+    g_autofree char *body = json_to_string(node, FALSE);
+    puts(body);
+    return json_object_has_member(result, "error") ? 1 : 0;
+}
+
 int main(int argc, char **argv)
 {
     // The SVG helper: no launcher, no main loop
@@ -195,6 +328,16 @@ int main(int argc, char **argv)
         return browser_host_main();
     if (argc > 1 && strcmp(argv[1], "--register-browser") == 0)
         return browser_register(RUN7_BROWSER_MANIFEST);
+    if (argc == 2 && strcmp(argv[1], "--read-browser-page") == 0)
+        return read_browser_cli();
+    if (argc == 2 && strcmp(argv[1], "--workflows") == 0)
+        return workflow_cli(NULL);
+    if (argc == 3 && strcmp(argv[1], "--workflow") == 0)
+        return workflow_cli(argv[2]);
+    if (argc == 3 && strcmp(argv[1], "--workflow-definition") == 0)
+        return edit_workflow_cli(argv[2], false);
+    if (argc == 3 && strcmp(argv[1], "--save-workflow") == 0)
+        return edit_workflow_cli(argv[2], true);
 
     bool background = false;
     for (int i = 1; i < argc; ++i)
@@ -210,9 +353,11 @@ int main(int argc, char **argv)
         }
         else
         {
-            printf("Usage: run7 [--background]\n"
+            printf("Usage: run7 [--background | --workflows | --workflow NAME]\n"
                    "Windows 7 styled launcher: search, or Tab to ask Gemini.\n"
-                   "  --background  start hidden; Alt+Space shows it\n");
+                   "  --background  start hidden; Alt+Space shows it\n"
+                   "  --workflows   list saved workflows from the running launcher\n"
+                   "  --workflow    open a saved workflow for review\n");
             return strcmp(argv[i], "--help") == 0 ? 0 : 1;
         }
     }

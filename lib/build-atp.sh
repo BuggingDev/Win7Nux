@@ -168,7 +168,10 @@ build_commit() { # name commit "extra cmake options" clean(0|1)
     fi
     run git -C "$dir" checkout -q --force --detach "$commit" || return 1
     run git -C "$dir" clean -qfdx
-    if [ "$name" = linux-explorer ]; then
+    if [ "$name" = smod ]; then
+        # Start the caption icon at the 8px frame edge, without Aero's 2px inset.
+        run sed -i '/^\[FrameLeft\]$/,/^\[/s/^inset=2$/inset=0/' "$dir/theme/decoration/sizingmargins" || return 1
+    elif [ "$name" = linux-explorer ]; then
         run git -C "$dir" apply "$W7N_PREFIX/config/explorer/10-win7nux-center.patch" || return 1
     fi
     [ "$4" = 1 ] && rm -rf "$bdir"
@@ -309,6 +312,8 @@ local_fixes() { # name
     # copied on every run, as the volume flyout's files are
     d=$STG/$1/usr/share/plasma/plasmoids/io.gitgud.wackyideas.desktopcontainment
     plasmoid_patches "$d" "$STG/$1.w7n-orig-desktop" desktopcontainment "desktop"
+    plasmoid_patches "$STG/$1/usr/share/plasma/shells/io.gitgud.wackyideas.desktop" \
+        "$STG/$1.w7n-orig-shell" shell "Desktop Gadgets"
     if [ -d "$d/contents/ui" ] && grep -q 'ConfigGadgets.qml' "$d/contents/config/config.qml" 2>/dev/null; then
         install -m 644 "$W7N_PREFIX"/config/desktopcontainment/*.qml "$d/contents/ui/"
     fi
@@ -778,7 +783,7 @@ for entry in "${ATP_COMPONENTS[@]}"; do
             [ -d "$STG/$name" ] && mv "$STG/$name" "$STG/$name.old"
             mv "$STG/$name.new" "$STG/$name"
             rm -rf "${STG:?}/$name.old" "${STG:?}/$name.w7n-orig" "${STG:?}/$name.w7n-orig-seventasks" \
-                "${STG:?}/$name.w7n-orig-desktop"
+                "${STG:?}/$name.w7n-orig-desktop" "${STG:?}/$name.w7n-orig-shell"
             echo "$(t ok tamam) ($((SECONDS - start)) s)"
         else
             echo "$(t FAILED BAŞARISIZ)"

@@ -24,16 +24,23 @@ static GKeyFile *settings_file(void)
     return keys;
 }
 
-static void settings_save(void)
+static bool write_settings(GKeyFile *file)
 {
     g_autofree char *path = settings_path();
     g_autofree char *dir = g_path_get_dirname(path);
     g_mkdir_with_parents(dir, 0700);
     // The API key lives here: only the user may read it
     g_autoptr(GError) error = NULL;
-    if (!g_key_file_save_to_file(settings_file(), path, &error))
+    bool saved = g_key_file_save_to_file(file, path, &error);
+    if (!saved)
         g_warning("cannot save %s: %s", path, error->message);
     g_chmod(path, 0600);
+    return saved;
+}
+
+static bool settings_save(void)
+{
+    return write_settings(settings_file());
 }
 
 char *settings_get(const char *group, const char *key)
@@ -70,10 +77,104 @@ void settings_set(const char *group, const char *key, const char *value)
     settings_save();
 }
 
+static bool settings_save_or_restore(const char *group, const char *key, const char *previous)
+{
+    if (settings_save())
+        return true;
+    if (previous)
+        g_key_file_set_value(settings_file(), group, key, previous);
+    else
+        g_key_file_remove_key(settings_file(), group, key, NULL);
+    return false;
+}
+
+bool settings_set_checked(const char *group, const char *key, const char *value)
+{
+    GKeyFile *file = settings_file();
+    g_autofree char *previous = g_key_file_get_value(file, group, key, NULL);
+    g_key_file_set_string(file, group, key, value);
+    return settings_save_or_restore(group, key, previous);
+}
+
 void settings_set_bool(const char *group, const char *key, bool value)
 {
     g_key_file_set_boolean(settings_file(), group, key, value);
     settings_save();
+}
+
+bool settings_set_list(const char *group, const char *key, const char *const *values, gsize count)
+{
+    GKeyFile *file = settings_file();
+    g_autofree char *previous = g_key_file_get_value(file, group, key, NULL);
+    if (count)
+        g_key_file_set_string_list(file, group, key, values, count);
+    else
+        g_key_file_remove_key(file, group, key, NULL);
+    return settings_save_or_restore(group, key, previous);
+}
+
+static guint copy_portable_settings(GKeyFile *source, GKeyFile *destination)
+{
+    guint count = 0;
+    g_auto(GStrv) groups = g_key_file_get_groups(source, NULL);
+    for (char **group = groups; group && *group; ++group)
+    {
+        const char *key = NULL;
+        if (g_str_equal(*group, "Launcher"))
+            key = "Favorites";
+        else if (g_str_has_prefix(*group, "Workspace "))
+            key = "Location";
+        else if (g_str_has_prefix(*group, "Workflow "))
+            key = "Definition";
+        else if (g_str_has_prefix(*group, "WorkflowVersions "))
+            key = "Definitions";
+        if (!key)
+            continue;
+        g_autofree char *value = g_key_file_get_value(source, *group, key, NULL);
+        if (value)
+        {
+            if (destination)
+                g_key_file_set_value(destination, *group, key, value);
+            ++count;
+        }
+    }
+    return count;
+}
+
+char *settings_export(gsize *length)
+{
+    g_autoptr(GKeyFile) snapshot = g_key_file_new();
+    g_key_file_set_integer(snapshot, "Run7 Backup", "Format", 1);
+    copy_portable_settings(settings_file(), snapshot);
+    return g_key_file_to_data(snapshot, length, NULL);
+}
+
+static bool load_snapshot(GKeyFile *snapshot, const char *data)
+{
+    return g_key_file_load_from_data(snapshot, data, strlen(data), G_KEY_FILE_NONE, NULL) &&
+        g_key_file_get_integer(snapshot, "Run7 Backup", "Format", NULL) == 1;
+}
+
+guint settings_import_count(const char *data)
+{
+    g_autoptr(GKeyFile) snapshot = g_key_file_new();
+    return load_snapshot(snapshot, data) ? copy_portable_settings(snapshot, NULL) : 0;
+}
+
+bool settings_import(const char *data)
+{
+    g_autoptr(GKeyFile) snapshot = g_key_file_new();
+    if (!load_snapshot(snapshot, data))
+        return false;
+    g_autoptr(GKeyFile) updated = g_key_file_new();
+    gsize size = 0;
+    g_autofree char *current = g_key_file_to_data(settings_file(), &size, NULL);
+    if (!g_key_file_load_from_data(updated, current, size, G_KEY_FILE_KEEP_COMMENTS, NULL) ||
+        !copy_portable_settings(snapshot, updated) || !write_settings(updated))
+        return false;
+    g_key_file_unref(keys);
+    keys = g_steal_pointer(&updated);
+    return true;
 }
 
 // KDE's files hold keys like "Theme[$e]=" that GKeyFile does not take: read them line by line
@@ -161,6 +262,33 @@ static bool turkish;
 static const char *const Turkish[][2] = {
     { "Search programs and files", "Programları ve dosyaları ara" },
     { "Run7 actions", "Run7 işlemleri" },
+    { "Local tools", "Yerel araçlar" },
+    { "Application actions", "Uygulama işlemleri" },
+    { "File actions", "Dosya işlemleri" },
+    { "Open containing folder", "Bulunduğu klasörü aç" },
+    { "Open with %s", "%s ile aç" },
+    { "Preview file", "Dosyayı önizle" },
+    { "Read the active browser tab", "Açık tarayıcı sekmesini oku" },
+    { "Open Firefox or Waterfox with the Run7 extension connected.", "Run7 eklentisi etkin olan Waterfox veya Firefox’u aç." },
+    { "Allow Run7 to read this site from its browser extension, then ask again.", "Run7 eklentisinden bu siteye okuma izni verip tekrar sor." },
+    { "Select an HTTP or HTTPS tab in Firefox or Waterfox.", "Waterfox veya Firefox’ta bir web sekmesi seç." },
+    { "The selected tab has no readable text yet.", "Açık sekmede henüz okunabilir metin yok." },
+    { "The browser did not answer the read request.", "Tarayıcı okuma isteğine yanıt vermedi." },
+    { "Selected", "Seçili" },
+    { "%u marked results", "%u işaretli sonuç" },
+    { "Archive marked files", "İşaretli dosyaları arşivle" },
+    { "Edit a saved workflow", "Kayıtlı iş akışını düzenle" },
+    { "Workflow editor", "İş akışı editörü" },
+    { "Export Run7 settings", "Run7 ayarlarını dışa aktar" },
+    { "Import Run7 settings", "Run7 ayarlarını içe aktar" },
+    { "Restore %u settings groups from %s?", "%u ayar grubu %s yedeğinden geri yüklensin mi?" },
+    { "Run7 settings restored.", "Run7 ayarları geri yüklendi." },
+    { "Workflow versions", "İş akışı sürümleri" },
+    { "Restore a workflow version", "İş akışı sürümünü geri yükle" },
+    { "No saved versions.", "Kayıtlı sürüm yok." },
+    { "This workflow version is unavailable.", "Bu iş akışı sürümü bulunamadı." },
+    { "Search browser collections", "Tarayıcı koleksiyonlarında ara" },
+    { "Share this collection from the Run7 browser extension first.", "Önce listeyi Run7 tarayıcı eklentisinden paylaş." },
     { "Run7 commands", "Run7 komutları" },
     { "Enter a Run7 command", "Run7 komutu yaz" },
     { "Review and run", "Önizle ve çalıştır" },
@@ -208,6 +336,9 @@ static const char *const Turkish[][2] = {
     { "The destination already exists.", "Hedef zaten var." },
     { "The job destination is unavailable.", "İşin hedefi kullanılamıyor." },
     { "Saved workflows", "Kayıtlı iş akışları" },
+    { "Favorites", "Favoriler" },
+    { "Could not save favorites.", "Favoriler kaydedilemedi." },
+    { "Ctrl+D pins or unpins the selected search result.", "Ctrl+D seçili arama sonucunu favorilere ekler veya çıkarır." },
     { "Save a workflow", "İş akışı kaydet" },
     { "Run a saved workflow", "Kayıtlı iş akışını çalıştır" },
     { "Workflow saved. Search for its name to run it.", "İş akışı kaydedildi. Çalıştırmak için adını ara." },

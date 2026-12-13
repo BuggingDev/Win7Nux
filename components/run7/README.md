@@ -20,6 +20,17 @@ Type to find:
 - what KRunner's D-Bus plugins find
 
 Up and Down move, Enter opens, Esc hides. What you open often moves up.
+With no input selected, Ctrl+C copies the highlighted result without opening it.
+Paths, addresses, commands and calculations copy their value. Other results copy their title.
+
+Press `Ctrl+D` on an app, System Settings page, saved workspace or saved
+workflow to pin it. Favorites appear when you open Run7 with an empty search,
+after the Explorer actions. Press `Ctrl+D` again to unpin the selected result.
+
+Use Alt+Enter on an app to see its additional actions. On a file it can
+preview the file, open its folder, or choose a compatible application.
+Ctrl+Space marks files. Alt+Enter offers a batch for the marked results.
+App search tries a one-letter correction when it finds no normal app matches.
 
 ## Local actions
 
@@ -64,6 +75,44 @@ Clipboard commands read the current clipboard when invoked. Use
 `Panodaki tabloyu CSV’ye dönüştür` or `Panoyu not olarak kaydet not.txt`.
 Table conversion accepts tab-separated cells copied from a spreadsheet.
 
+### More local tools
+
+Type `Araçlar` or `tools` to see command templates and choose one to edit.
+Relative paths in the launcher start in the active Explorer folder. The
+same commands accept a single quoted argument from the terminal as
+`run7-actions`. Separate command fields with pipes.
+
+| Command | What it does |
+| --- | --- |
+| `tool find ~/Downloads \| *.pdf \| 30 \| 1` | Finds PDFs changed in 30 days and at least 1 MiB in size. A negative day count searches older files. |
+| `tool save-search Bills \| ~/Downloads \| *.pdf` and `tool run-search Bills` | Saves and refreshes a search. |
+| `tool recent 7 \| *.pdf` | Finds recent documents in the desktop history. |
+| `tool duplicates .` and `tool trash-copy duplicate.txt \| original.txt` | Finds identical files and previews moving the selected copy to Trash. |
+| `tool disk .`, `tool folders ~/Source \| ~/Backup`, `tool copy-file a.txt \| ~/Backup/a.txt` | Reports sizes, compares folders, and copies a file to an available destination. |
+| `tool sort-files ~/Downloads \| ~/Organized`, `tool template Project \| Notes/ \| src/main.txt` | Creates organized copies or a new template folder. |
+| `tool tag reports \| report.txt` and `tool tagged reports` | Applies a label and searches files with that label. |
+| `tool archive bundle.zip` and `tool extract-file bundle.zip \| report.txt \| report.txt` | Lists archive entries and extracts a selected entry to an explicit path. |
+| `tool diff before.txt \| after.txt` | Compares text or PDF text layers. |
+| `tool pdf-pages in.pdf \| 1,4-2 \| out.pdf`, `tool pdf-rotate in.pdf \| 90 \| out.pdf`, `tool pdf-ocr scan.pdf \| searchable.pdf` | Selects and reorders PDF pages, rotates a PDF, or adds OCR. |
+| `tool media-clip input.mp4 \| 15 \| 8 \| clip.mp4`, `tool media-audio input.mp4 \| audio.wav`, `tool strip-image photo.jpg \| clean.jpg` | Clips media, extracts audio, or strips image metadata from a copy. |
+| `tool contact-sheet sheet.png \| one.jpg \| two.jpg`, `tool annotate-image photo.jpg \| redact \| 10,20,180,90 \| private.png` | Creates a contact sheet or adds an arrow or opaque redaction to a copy. |
+| `tool documents-pdf ~/Exports \| report.docx \| budget.xlsx` | Converts office documents to PDFs using LibreOffice. |
+| `tool git .`, `tool symbols render \| .`, `tool tasks .`, `tool run-task . \| npm:test` | Shows Git status, matches Python symbols, or lists and previews project tasks. |
+| `tool ports`, `tool logs example.service \| error`, `tool user-service status \| example.service` | Shows local listeners, matching user logs, or service status. |
+| `tool audio-status`, `tool audio-change volume \| 42 \| 60`, `tool radio wifi \| on`, `tool status` | Shows or changes supported desktop settings. |
+| `tool local-api GET \| http://127.0.0.1:8080/status` | Reads a loopback API. A JSON POST opens a review card. |
+| `tool diagnostics` or `tool diagnostics ~/run7-diagnostics.txt` | Reports available tools, desktop services, and browser sharing status. |
+
+PDF page editing uses QPDF. Searchable PDF OCR uses OCRmyPDF and the
+Turkish and English Tesseract data. Media conversion uses FFmpeg. Desktop
+controls use WirePlumber, NetworkManager, BlueZ and systemd where available.
+
+`tool local-models` lists installed Ollama models. Use
+`tool local-ask MODEL | QUESTION | DOCUMENT` to ask a document question,
+`tool semantic-find MODEL | QUERY | FOLDER` for ranked search, or
+`tool draft-workflow MODEL | DESCRIPTION` to put an editable draft into the
+launcher. Document actions preview their inputs before using the local model.
+
 ### Saved workflows
 
 Save a workflow once and search by its name. The following example finds
@@ -77,8 +126,23 @@ in a new monthly folder, combines them, and opens the result.
 Use `seçim` as the input to work on Explorer's selected files. Output options
 are `kopyala`, `birleştir DOSYA.pdf` and `zip DOSYA.zip`. The folder must
 exist. Run7 previews the source, dated copy names and output before publishing
-the new folder. `İş akışları` lists the saved names. Saving a recipe under the
-same name updates it.
+the new folder. Run `İş akışları` (`workflows`) or `Çalışma alanları`
+(`workspaces`) to open its list, then choose a saved item and press Enter.
+Saving a recipe under the same name updates it.
+
+Open `İş akışı editörü` (`workflow editor`) for a form for existing recipes.
+`İş akışı düzenle NAME` opens the saved definition for keyboard editing.
+`İş akışı sürümleri NAME` lists earlier versions and
+`İş akışı sürümüne dön 1 NAME` previews a restore.
+
+Use `run7 --workflows` and `run7 --workflow NAME` from a terminal connected
+to the desktop session. `tool schedule-workflow NAME | Fri *-*-* 17:00:00`
+opens the review at that time during the current user session.
+`tool stop-workflow-timer NAME` stops the timer.
+
+`Run7 ayarlarını dışa aktar ~/run7-backup.conf` saves favorites, workspaces,
+and workflow definitions and history. `Run7 ayarlarını içe aktar FILE`
+previews merging a backup.
 
 Resize needs ImageMagick, merging needs Poppler, and screen OCR uses Spectacle,
 Tesseract's Turkish and English data, and wl-clipboard. Win7Nux installs
@@ -91,13 +155,26 @@ In Waterfox, install `/usr/local/share/run7/browser/run7-browser.xpi` from
 under that prefix's `share/run7/browser` directory. Win7Nux registers the native
 host for the current user. For a standalone build, run `run7 --register-browser`.
 
-The toolbar button shares the current page or only its selected text. Run7
-can summarize it locally with `Bu sekmeyi özetle`. **Share the open tabs**
+In the Run7 browser popup, choose **Let Run7 read this site when asked** once
+for each site you want to use. Then ask `Açık sekmeyi oku` for a local outline,
+or ask Gemini about the current page. Run7 reads the active tab on request.
+For a public YouTube link, Run7 can fetch current video metadata or a channel's
+video list directly using `yt-dlp`.
+
+The toolbar button also shares the current page or only its selected text.
+Run7 can summarize the share locally with `Bu sekmeyi özetle`. **Share the open tabs**
 requests the optional tab permission. Search that snapshot with
 `Açık sekmelerde Win7Nux bul`. A shared tab also appears with apps and open KDE
 windows in normal search. Enter selects the existing tab. Install the current
 XPI to switch to tabs from Run7. Shares expire after 30 minutes and are stored
 in the user's runtime directory.
+
+The extension also shares bookmarks, recent history, download snapshots
+and text from selected tabs. Each has a separate share control. Find shared
+items with `yer imleri`, `tarayıcı geçmişi`, `tarayıcı indirmeleri` or
+`paylaşılan sayfalarda ara SÖZCÜK`. The popup can save and restore web tabs
+in a normal window, review duplicates and open the current page in a chosen
+browser container.
 
 `Eklentileri karşılaştır uBlock Origin, Privacy Badger` looks up the latest
 listed versions in Mozilla Add-ons and shows their permissions, site access and

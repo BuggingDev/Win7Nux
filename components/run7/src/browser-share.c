@@ -5,6 +5,7 @@
 #include "json.h"
 
 #include <curl/curl.h>
+#include <fcntl.h>
 #include <glib/gstdio.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -66,6 +67,12 @@ static JsonObject *sanitize_tab(JsonObject *item)
     return tab;
 }
 
+static bool catalog_kind(const char *kind)
+{
+    return g_str_equal(kind, "bookmarks") || g_str_equal(kind, "history") ||
+        g_str_equal(kind, "downloads") || g_str_equal(kind, "pages");
+}
+
 static bool save_share(JsonObject *message, const char *channel, GHashTable *allowed)
 {
     const char *kind = string_member(message, "kind", "");
@@ -109,6 +116,38 @@ static bool save_share(JsonObject *message, const char *channel, GHashTable *all
         if (channel)
             json_object_set_string_member(shared, "channel", channel);
     }
+    else if (catalog_kind(kind))
+    {
+        JsonArray *submitted = array_member(message, "items");
+        if (!submitted)
+            return false;
+        JsonArray *items = json_array_new();
+        guint limit = g_str_equal(kind, "pages") ? 8 : TAB_LIMIT;
+        for (guint i = 0; i < MIN(json_array_get_length(submitted), limit); ++i)
+        {
+            JsonObject *source = object_at(submitted, i);
+            JsonObject *item = sanitize_tab(source);
+            if (!item)
+                continue;
+            if (g_str_equal(kind, "downloads"))
+            {
+                const char *path = string_member(source, "path", "");
+                if (g_path_is_absolute(path) && strlen(path) <= 4096)
+                    json_object_set_string_member(item, "path", path);
+                g_autofree char *detail = limited(string_member(source, "detail", ""), 40);
+                json_object_set_string_member(item, "detail", detail);
+            }
+            else if (g_str_equal(kind, "pages"))
+            {
+                g_autofree char *text = limited(string_member(source, "text", ""), 12000);
+                json_object_set_string_member(item, "text", text);
+            }
+            json_array_add_object_element(items, item);
+        }
+        json_object_set_array_member(shared, "items", items);
+    }
+    else if (g_str_equal(kind, "reader") && channel)
+        json_object_set_string_member(shared, "channel", channel);
     else
         return false;
     json_object_set_int_member(shared, "shared_at", g_get_real_time() / G_USEC_PER_SEC);
@@ -134,7 +173,71 @@ static char *channel_path(const char *channel)
     return share_path(name);
 }
 
-static void relay_activations(GSocket *socket, GHashTable *allowed)
+static char *read_request_path(const char *request)
+{
+    if (!request || !g_uuid_string_is_valid(request))
+        return NULL;
+    g_autofree char *name = g_strconcat("read-", request, NULL);
+    return share_path(name);
+}
+
+static bool read_is_pending(const char *path)
+{
+    struct stat st;
+    return path && g_lstat(path, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == getuid() &&
+        !(st.st_mode & 077) && st.st_size == 0;
+}
+
+static bool complete_read(JsonObject *message)
+{
+    g_autofree char *path = read_request_path(string_member(message, "request", NULL));
+    if (!read_is_pending(path))
+        return false;
+
+    g_autoptr(JsonObject) result = json_object_new();
+    JsonObject *page = sanitize_tab(object_member(message, "page"));
+    const char *text = string_member(object_member(message, "page"), "text", "");
+    if (page && *text)
+    {
+        g_autofree char *content = limited(text, MAX_PAGE_BYTES);
+        json_object_set_string_member(page, "text", content);
+        json_object_set_object_member(result, "page", page);
+    }
+    else
+    {
+        if (page)
+            json_object_unref(page);
+        const char *status = string_member(message, "status", "");
+        const char *error = "The active browser page could not be read.";
+        if (g_str_equal(status, "permission"))
+            error = "Allow Run7 to read this site from its browser extension, then ask again.";
+        else if (g_str_equal(status, "no-page"))
+            error = "Select an HTTP or HTTPS tab in Firefox or Waterfox.";
+        else if (g_str_equal(status, "empty"))
+            error = "The selected tab has no readable text yet.";
+        json_object_set_string_member(result, "error", error);
+    }
+
+    g_autoptr(JsonNode) node = json_node_new(JSON_NODE_OBJECT);
+    json_node_set_object(node, result);
+    g_autofree char *body = json_to_string(node, FALSE);
+    int fd = g_open(path, O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0);
+    if (fd < 0)
+        return false;
+    struct stat st;
+    FILE *stream = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == getuid() &&
+        !(st.st_mode & 077) && st.st_size == 0 ? fdopen(fd, "w") : NULL;
+    if (!stream)
+    {
+        close(fd);
+        return false;
+    }
+    gsize length = strlen(body);
+    bool written = fwrite(body, 1, length, stream) == length;
+    return fclose(stream) == 0 && written;
+}
+
+static void relay_requests(GSocket *socket, GHashTable *allowed, bool reader)
 {
     GPollFD fds[] = {{STDIN_FILENO, G_IO_IN, 0}, {g_socket_get_fd(socket), G_IO_IN, 0}};
     gint64 deadline = now_ms() + SHARE_SECONDS * 1000;
@@ -144,6 +247,20 @@ static void relay_activations(GSocket *socket, GHashTable *allowed)
             break;
         if (!(fds[1].revents & G_IO_IN))
             break;
+        if (reader)
+        {
+            char request[37] = "";
+            if (g_socket_receive(socket, request, sizeof(request) - 1, NULL, NULL) != 36)
+                continue;
+            g_autofree char *path = read_request_path(request);
+            if (read_is_pending(path))
+            {
+                g_autofree char *body = g_strdup_printf("{\"kind\":\"read-active\",\"request\":\"%s\"}", request);
+                if (!native_reply(body))
+                    break;
+            }
+            continue;
+        }
         gint32 id = 0;
         if (g_socket_receive(socket, (char *)&id, sizeof(id), NULL, NULL) == sizeof(id) &&
             g_hash_table_contains(allowed, GINT_TO_POINTER(id)))
@@ -169,7 +286,11 @@ int browser_host_main(void)
     JsonObject *message = parse_object(parser, buffer, length);
     if (!message)
         return native_reply(failure) ? 0 : 1;
-    if (!bool_member(message, "live", false) || !g_str_equal(string_member(message, "kind", ""), "tabs"))
+    const char *kind = string_member(message, "kind", "");
+    if (g_str_equal(kind, "reader-result"))
+        return native_reply(complete_read(message) ? "{\"ok\":true}" : failure) ? 0 : 1;
+    bool reader = g_str_equal(kind, "reader");
+    if (!reader && (!bool_member(message, "live", false) || !g_str_equal(kind, "tabs")))
         return native_reply(save_share(message, NULL, NULL) ? "{\"ok\":true}" : failure) ? 0 : 1;
 
     g_autofree char *channel = g_uuid_string_random();
@@ -183,7 +304,7 @@ int browser_host_main(void)
     bool stored = save_share(message, channel, allowed);
     bool replied = native_reply(stored ? "{\"ok\":true}" : failure);
     if (stored && replied)
-        relay_activations(socket, allowed);
+        relay_requests(socket, allowed, reader);
     g_unlink(path);
     if (!replied)
         return 1;
@@ -237,6 +358,56 @@ JsonObject *browser_shared_page(void)
 {
     JsonObject *page = read_share("page");
     return page ? page : error_result("Share the active page with the Run7 browser extension first.");
+}
+
+JsonObject *browser_read_active(GCancellable *cancel)
+{
+    const char *connect_error = "Open Firefox or Waterfox with the Run7 extension connected.";
+    g_autoptr(JsonObject) reader = read_share("reader");
+    g_autofree char *channel = channel_path(string_member(reader, "channel", NULL));
+    if (!channel)
+        return error_result(connect_error);
+
+    g_autofree char *request = g_uuid_string_random();
+    g_autofree char *path = read_request_path(request);
+    g_autoptr(GSocket) socket = g_socket_new(G_SOCKET_FAMILY_UNIX, G_SOCKET_TYPE_DATAGRAM,
+        G_SOCKET_PROTOCOL_DEFAULT, NULL);
+    g_autoptr(GSocketAddress) address = g_unix_socket_address_new(channel);
+    if (!path || !socket || !g_file_set_contents_full(path, "", 0, G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL))
+        return error_result("Could not create a browser read request.");
+
+    g_socket_set_blocking(socket, FALSE);
+    if (g_socket_send_to(socket, address, request, strlen(request), cancel, NULL) != (gssize)strlen(request))
+    {
+        g_unlink(path);
+        return error_result(connect_error);
+    }
+
+    JsonObject *result = NULL;
+    gint64 deadline = now_ms() + 5000;
+    while (!g_cancellable_is_cancelled(cancel) && now_ms() < deadline)
+    {
+        struct stat st;
+        if (g_lstat(path, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == getuid() &&
+            !(st.st_mode & 077) && st.st_size > 0 && st.st_size <= MAX_MESSAGE)
+        {
+            g_autofree char *body = NULL;
+            g_autoptr(JsonParser) parser = json_parser_new();
+            gsize length = 0;
+            if (g_file_get_contents(path, &body, &length, NULL) && length <= MAX_MESSAGE)
+            {
+                JsonObject *reply = parse_object(parser, body, (gssize)length);
+                if (reply)
+                {
+                    result = json_object_ref(reply);
+                    break;
+                }
+            }
+        }
+        g_usleep(40000);
+    }
+    g_unlink(path);
+    return result ? result : error_result("The browser did not answer the read request.");
 }
 
 JsonObject *browser_tab_snapshot(void)
@@ -322,6 +493,50 @@ JsonObject *browser_shared_tabs(const char *query)
     JsonObject *result = json_object_new();
     json_object_set_int_member(result, "matches", count);
     json_object_set_array_member(result, "tabs", matches);
+    return result;
+}
+
+JsonObject *browser_shared_catalog(const char *kind, const char *query)
+{
+    if (!catalog_kind(kind))
+        return error_result("Unknown browser collection.");
+    g_autoptr(JsonObject) shared = read_share(kind);
+    JsonArray *items = array_member(shared, "items");
+    if (!items)
+        return error_result("Share this collection from the Run7 browser extension first.");
+    g_autofree char *needle = g_utf8_casefold(query, -1);
+    JsonArray *matches = json_array_new();
+    guint count = 0;
+    for (guint i = 0; i < json_array_get_length(items); ++i)
+    {
+        JsonObject *item = object_at(items, i);
+        g_autofree char *title = g_utf8_casefold(string_member(item, "title", ""), -1);
+        g_autofree char *url = g_utf8_casefold(string_member(item, "url", ""), -1);
+        if (item && g_str_equal(kind, "pages"))
+        {
+            g_auto(GStrv) lines = g_strsplit(string_member(item, "text", ""), "\n", -1);
+            for (char **line = lines; line && *line; ++line)
+            {
+                g_autofree char *folded = g_utf8_casefold(*line, -1);
+                if (!strstr(folded, needle) || !**line)
+                    continue;
+                JsonObject *match = sanitize_tab(item);
+                if (!match)
+                    break;
+                g_autofree char *snippet = limited(*line, 240);
+                g_autofree char *label = g_strdup_printf("%s · %s", string_member(item, "title", ""), snippet);
+                json_object_set_string_member(match, "title", label);
+                json_array_add_object_element(matches, match);
+                ++count;
+                break;
+            }
+        }
+        else if (item && (strstr(title, needle) || strstr(url, needle)) && ++count <= 60)
+            json_array_add_object_element(matches, json_object_ref(item));
+    }
+    JsonObject *result = json_object_new();
+    json_object_set_int_member(result, "matches", count);
+    json_object_set_array_member(result, "browser_items", matches);
     return result;
 }
 

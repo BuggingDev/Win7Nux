@@ -16,3 +16,4 @@ bool launch_command(const char *command, const char *folder, const char *token);
 // A file, folder or web address, with its default program
 bool launch_uri(const char *uri, const char *token);
 bool launch_document(const char *path, int position, const char *token);
+bool launch_preview(const char *path, const char *token);

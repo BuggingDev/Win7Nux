@@ -57,14 +57,49 @@ def activation(binary, env, folder, page):
                 process.kill()
 
 
+def reader(binary, env, folder, page):
+    with subprocess.Popen([binary, "--browser-host"], env=env,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as host:
+        try:
+            host.stdin.write(encode({"kind": "reader"}))
+            host.stdin.flush()
+            assert receive(host) == {"ok": True}
+            assert not send(binary, env, {"kind": "reader-result",
+                                          "request": "f41e5fa8-6c63-4e3b-a138-8a53f8f40b7b",
+                                          "page": page})
+
+            for reply in ({"page": page}, {"status": "permission"}):
+                with subprocess.Popen([binary, "--read-browser-page"], env=env,
+                                      stdout=subprocess.PIPE) as client:
+                    request = receive(host)
+                    assert request["kind"] == "read-active"
+                    assert send(binary, env, dict(reply, kind="reader-result",
+                                                   request=request["request"]))
+                    stdout, _ = client.communicate(timeout=5)
+                    result = json.loads(stdout)
+                    if "page" in reply:
+                        assert client.returncode == 0
+                        assert result["page"]["text"] == page["text"]
+                        assert result["page"]["url"] == page["url"]
+                    else:
+                        assert client.returncode == 1
+                        assert "Allow Run7" in result["error"]
+            assert not list(folder.glob("read-*"))
+            host.stdin.close()
+            assert host.wait(timeout=5) == 0
+        finally:
+            if host.poll() is None:
+                host.kill()
+
+
 def main():
     binary, package = sys.argv[1:3]
     with zipfile.ZipFile(package) as extension:
         manifest = json.loads(extension.read("manifest.json"))
         assert manifest["incognito"] == "not_allowed"
-        assert manifest["optional_permissions"] == ["tabs"]
+        assert set(manifest["optional_permissions"]) == {"tabs", "bookmarks", "history", "downloads", "contextualIdentities", "cookies"}
         assert "host_permissions" not in manifest
-        assert {"popup.html", "popup.js", "background.js"} <= set(extension.namelist())
+        assert {"popup.html", "popup.js", "background.js", "page-content.js"} <= set(extension.namelist())
 
     with tempfile.TemporaryDirectory(prefix="run7-browser-") as runtime:
         env = dict(os.environ, HOME=runtime, XDG_RUNTIME_DIR=runtime)
@@ -82,7 +117,12 @@ def main():
         assert json.loads((shared / "page").read_text()) == saved
         assert send(binary, env, {"kind": "tabs", "tabs": [page, {"url": "about:config"}]})
         assert len(json.loads((shared / "tabs").read_text())["tabs"]) == 1
+        for kind in ("bookmarks", "history", "downloads", "pages"):
+            assert send(binary, env, {"kind": kind, "items": [page, {"url": "file:///etc/hosts"}]})
+            catalog = json.loads((shared / kind).read_text())
+            assert [item["url"] for item in catalog["items"]] == [page["url"]]
         activation(binary, env, shared, page)
+        reader(binary, env, shared, page)
     print("Run7 browser sharing checks passed.")
 
 

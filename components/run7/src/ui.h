@@ -11,5 +11,6 @@ bool ui_init(void);
 void ui_toggle(void);
 void ui_show(void);
 void ui_hide(void);
+bool ui_open_workflow(const char *name);
 // Loads what the first search needs, while the launcher is hidden
 void ui_preload(void);

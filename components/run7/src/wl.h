@@ -54,6 +54,7 @@ void wl_resize(Wl *wl, int width, int height);
 bool wl_shown(Wl *wl);
 bool wl_configured(Wl *wl);
 bool wl_focused(Wl *wl);
+void wl_stop_repeat(Wl *wl);
 
 // Drawing: a cairo context in surface coordinates on a free buffer, or NULL
 // when none is free. keeps is true when the buffer holds the last frame, so

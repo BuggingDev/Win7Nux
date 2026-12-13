@@ -50,6 +50,10 @@ W7N_SHORTCUTS=(
     "kwin|Grid View|none|Toggle Grid View"
     # Win+P: choose the presentation display mode (Plasma's display switcher)
     "services/org.kde.kscreen.desktop|ShowOSD|Display\tMeta+P|Switch Display"
+    # Win+L: lock the screen (KDE's ksmserver action, kept explicit so a
+    # shortcuts reset does not lose it; Screensaver cannot be encoded by
+    # w7n_keycode, so this entry applies from the file on the next login)
+    "ksmserver|Lock Session|Meta+L\tScreensaver|Lock Session"
     # Win+U: the Ease of Access Center, with KDE accessibility as its fallback
     "services/kcm_access.desktop|_launch|none|Accessibility"
     "services/win7nux-system.desktop|Accessibility|Meta+U|Ease of Access Center"

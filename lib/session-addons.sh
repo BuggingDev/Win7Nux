@@ -89,6 +89,13 @@ else
 fi
 wait_bus io.github.buggingdev.Run7
 
+# Win7Nux: watch the taskbar layout and restore it if it breaks
+# (lib/taskbar-guard.sh; its lock keeps a single watcher per session)
+if ! systemctl --user is-active --quiet win7nux-taskbar-guard.service 2>/dev/null; then
+    systemd-run --user --quiet --collect --unit=win7nux-taskbar-guard \
+        /usr/local/lib/win7nux/taskbar-guard.sh watch || true
+fi
+
 if [ "$mode" = reload ]; then
     if systemctl --user is-active --quiet plasma-plasmashell.service; then
         systemctl --user restart plasma-plasmashell.service

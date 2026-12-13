@@ -46,6 +46,51 @@ PC3.Slider {
     implicitHeight: 20
     opacity: muted ? 0.5 : 1
 
+    // The level bubble shows while the thumb is held, and for a moment
+    // after the wheel or the keyboard steps the volume (neither presses
+    // the slider, so pressed alone would miss them; hovering alone never
+    // shows it)
+    property bool levelPokeVisible: false
+
+    Timer {
+        id: levelPokeTimer
+        interval: 1400
+        onTriggered: control.levelPokeVisible = false
+    }
+    function pokeLevel() {
+        levelPokeVisible = true;
+        levelPokeTimer.restart();
+    }
+    Timer {
+        id: levelReadyTimer
+        interval: 400
+        running: true
+        onTriggered: control.levelReady = true
+    }
+    property bool levelReady: false
+
+    // A drag's own moved() signals must not keep the bubble up after the
+    // thumb is let go; the wheel and keyboard poke it while not pressed.
+    // Keyboard steps do not emit moved(), so value changes poke it too,
+    // once the value binding has settled (levelReady), so that opening
+    // the flyout does not flash the bubble
+    onMoved: {
+        if (!pressed) {
+            control.pokeLevel();
+        }
+    }
+    onValueChanged: {
+        if (!pressed && levelReady) {
+            control.pokeLevel();
+        }
+    }
+    onPressedChanged: {
+        if (!pressed) {
+            levelPokeTimer.stop();
+            levelPokeVisible = false;
+        }
+    }
+
     // The wheel moves by the volume step, not by stepSize (QTBUG-93081)
     wheelEnabled: false
     // False when a larger area around the slider takes the wheel and calls
@@ -77,14 +122,46 @@ PC3.Slider {
         onWheel: wheel => control.wheelStepBy(wheel)
     }
 
-    // The percentage while dragging, as on the applet's vertical sliders
-    PC3.ToolTip {
-        parent: control.handle
-        x: Math.round((parent.width - implicitWidth) / 2)
-        y: -implicitHeight - 2
-        visible: control.pressed
-        delay: 0
-        text: Math.round(control.value / PulseAudio.NormalVolume * 100.0)
+    // The level over the thumb while it is held (clicked or dragged), as
+    // the number over Windows 11's slider knob, drawn with the theme's
+    // tooltip frame. A plain item following the handle, not a ToolTip
+    // popup: a popup inside the flyout's own popup never shows, so dragging
+    // showed no level at all. It sits under the slider's parent (the
+    // mixer's line) rather than under the slider, so that it draws over the
+    // line's name, which the line keeps over the slider for its name
+    // button.
+    Item {
+        parent: control.parent
+        // Centred on the thumb, kept inside the line so it is not cut at
+        // the flyout's edges with the thumb at either end
+        x: {
+            if (!control.handle || !control.parent) {
+                return 0;
+            }
+            const ideal = control.x + control.handle.x + (control.handle.width - width) / 2;
+            return parent && parent.width > width
+                ? Math.round(Math.max(0, Math.min(ideal, parent.width - width)))
+                : Math.round(ideal);
+        }
+        y: control.handle && control.parent ? control.y + control.handle.y - height - 3 : 0
+        z: 5
+        width: levelLabel.implicitWidth + 16
+        height: levelLabel.implicitHeight + 10
+        visible: control.pressed || control.levelPokeVisible
+
+        KSvg.FrameSvgItem {
+            anchors.fill: parent
+            imagePath: "solid/widgets/tooltip"
+            prefix: "background"
+        }
+
+        Text {
+            id: levelLabel
+            anchors.centerIn: parent
+            text: Math.round(control.value / PulseAudio.NormalVolume * 100.0)
+            color: "black"
+            textFormat: Text.PlainText
+        }
     }
 
     handle: Item {

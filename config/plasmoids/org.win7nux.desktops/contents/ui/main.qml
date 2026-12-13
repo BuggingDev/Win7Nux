@@ -7,7 +7,6 @@ import QtQuick
 import QtQuick.Layouts
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
-import org.kde.kirigami as Kirigami
 import org.kde.taskmanager as TaskManager
 
 PlasmoidItem {
@@ -21,8 +20,9 @@ PlasmoidItem {
     readonly property int current: Math.max(0, info.desktopIds.indexOf(info.currentDesktop))
     readonly property bool shown: count > 1
     readonly property bool vertical: Plasmoid.formFactor === PlasmaCore.Types.Vertical
-    readonly property int dot: 6
-    readonly property int cell: 10      // a dot and the gap after it
+    readonly property int dot: 8
+    readonly property int cell: 12
+    readonly property bool turkish: Qt.locale().name.startsWith("tr")
 
     function go(index) {
         if (index >= 0 && index < count && index !== current)
@@ -33,7 +33,9 @@ PlasmoidItem {
     Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground
     Plasmoid.status: shown ? PlasmaCore.Types.ActiveStatus : PlasmaCore.Types.HiddenStatus
     toolTipMainText: info.desktopNames[current] || ""
-    toolTipSubText: i18n("Desktop %1 of %2\nCtrl+Win+Left/Right switches, Ctrl+Win+D adds one, Ctrl+Win+F4 closes it", current + 1, count)
+    toolTipSubText: turkish
+        ? "Masaüstü %1 / %2\nCtrl+Win+Sol/Sağ ile geçiş yap, Ctrl+Win+D ile ekle, Ctrl+Win+F4 ile kapat".arg(current + 1).arg(count)
+        : i18n("Desktop %1 of %2\nCtrl+Win+Left/Right switches, Ctrl+Win+D adds one, Ctrl+Win+F4 closes it", current + 1, count)
 
     fullRepresentation: MouseArea {
         readonly property int length: root.shown ? root.count * root.cell + 4 : 0
@@ -52,20 +54,32 @@ PlasmoidItem {
             columns: root.vertical ? 1 : root.count
             Repeater {
                 model: root.count
-                Item {
-                    width: root.vertical ? root.dot + 8 : root.cell
-                    height: root.vertical ? root.cell : root.dot + 8
+                MouseArea {
+                    id: desktop
+                    required property int index
+                    readonly property bool active: index === root.current
+                    width: root.vertical ? root.dot + 12 : root.cell
+                    height: root.vertical ? root.cell : root.dot + 12
+                    hoverEnabled: true
+                    onClicked: root.go(index)
+                    Accessible.role: Accessible.RadioButton
+                    Accessible.name: info.desktopNames[index] || (root.turkish ? "Masaüstü " : "Desktop ") + (index + 1)
+                    Accessible.checked: active
+                    Accessible.onPressAction: root.go(index)
+
+                    // Dark rim against light wallpaper, glass highlight against dark.
                     Rectangle {
                         anchors.centerIn: parent
                         width: root.dot
                         height: root.dot
                         radius: root.dot / 2
-                        color: Kirigami.Theme.textColor
-                        opacity: index === root.current ? 0.95 : 0.35
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        onClicked: root.go(index)
+                        border.color: desktop.containsMouse ? "#e4f9ff" : "#bc18314d"
+                        gradient: Gradient {
+                            GradientStop { position: 0; color: "#ffffff" }
+                            GradientStop { position: 0.48; color: desktop.active ? "#9fefff" : "#70ffffff" }
+                            GradientStop { position: 0.52; color: desktop.active ? "#047ac3" : "#600e2d4a" }
+                            GradientStop { position: 1; color: desktop.active ? "#6eeaff" : "#90ffffff" }
+                        }
                     }
                 }
             }

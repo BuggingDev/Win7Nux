@@ -153,6 +153,11 @@ kapatır ve Discover bildirim aracını bir sonraki girişte durdurur.
 ayarlarını açar. Win7Nux'u Başlat menüsünden de açabilirsin. Bir yedeği içe aktarmadan önce
 aynı türden araçları masaüstüne ekle. Ayarlar her türün örnek sırasıyla eşleştirilir.
 
+Bakım penceresinde **F5** ile durumu yenileyebilir, **Durumu kopyala** ile raporu
+panoya alabilirsin. Masaüstü araçları galerisinde **Ctrl+F** arama metnini seçer.
+Araç listesinde **Page Up** ve **Page Down** sayfa değiştirir, **Home** ve **End**
+ilk ve son araca gider.
+
 ### Oyunlar
 
 Win7Nux oyunlara dokunmaz. Tam ekran oyunlarda ekran yırtılmasına (tearing) izin verilir: en düşük
@@ -184,6 +189,8 @@ gecikme, VRR ile uyumlu. Aero efektleri yalnızca masaüstü pencerelerinde çal
 | `win7nux waterfox` | Waterfox'u eski Chrome görünümüyle Aero çerçevesine alır (Geckium) |
 | `win7nux waterfox --undo` | Waterfox'u Aero çerçevesinden geri alır (`repair` ve `update` geri koymaz) |
 | `win7nux rollback [--addons]` | önceki uyumlu Aero derlemesini veya araç paketlerini geri yükler |
+| `win7nux mpv import [DOSYA]` | [MPV için WMP 12 görünümü](docs/daily.md#mpv) ve kısayolları etkinleştirir |
+| `win7nux daily` | [Günlük kullanım](docs/daily.md) için eksik araçları, dosya ilişkilerini ve boş alanı gösterir |
 | `win7nux profile daily\|light` | Günlük veya Hafif profili uygular |
 | `win7nux widgets export\|import DOSYA` | Win7Nux araçlarının ayarlarını taşır |
 | `win7nux uninstall` | her şeyi kaldırır, eski ayarlarını geri getirir |
@@ -365,6 +372,8 @@ effects only work on desktop windows.
 | `win7nux waterfox` | puts Waterfox in the Aero frame with the old Chrome look (Geckium) |
 | `win7nux waterfox --undo` | takes Waterfox out of the Aero frame (`repair` and `update` leave it out) |
 | `win7nux rollback [--addons]` | restores the previous compatible Aero build or addon packages |
+| `win7nux mpv import [FILE]` | Imports classic WMP controls from a local Windows resource file. Use `win7nux mpv off` to disable the theme. |
+| `win7nux daily` | Checks everyday apps, file associations and disk space. Use `win7nux daily install files media desktop` for the core applications. |
 | `win7nux profile daily\|light` | applies the Daily or Light profile |
 | `win7nux widgets export\|import FILE` | saves or applies Win7Nux gadget settings |
 | `win7nux uninstall` | removes everything and restores your previous settings |

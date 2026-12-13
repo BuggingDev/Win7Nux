@@ -73,7 +73,7 @@ add_executable(run7
     src/jobs.c
     src/local.c
     src/content.c
-        src/clipboard.c src/jobs.c
+    src/clipboard.c
     src/browser-share.c
     src/web.c
     src/mcp.c
@@ -84,6 +84,7 @@ add_executable(run7
 )
 target_include_directories(run7 PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_definitions(run7 PRIVATE G_LOG_DOMAIN="run7" RUN7_VERSION="${PROJECT_VERSION}"
+    RUN7_ACTIONS_PROGRAM="${CMAKE_INSTALL_FULL_BINDIR}/run7-actions"
     RUN7_BROWSER_MANIFEST="${CMAKE_INSTALL_FULL_DATADIR}/run7/browser/io.github.buggingdev.run7.json" _GNU_SOURCE)
 target_compile_options(run7 PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
 target_link_options(run7 PRIVATE -Wl,--as-needed -Wl,-O1)
@@ -100,7 +101,7 @@ if(RUN7_FUZZ)
         tests/fuzz/engine.c
         src/svg.c src/frames.c src/draw.c src/entry.c src/apps.c src/plugin.c src/search.c src/calc.c
         src/icons.c src/launch.c src/chat.c src/gemini.c src/tools.c src/file-history.c src/local.c src/browser-share.c
-        src/content.c src/clipboard.c
+        src/content.c src/clipboard.c src/jobs.c
         src/web.c src/mcp.c src/danger.c src/focus.c src/settings.c
     )
     target_compile_definitions(run7_fuzz_support PUBLIC G_LOG_DOMAIN="run7" RUN7_VERSION="${PROJECT_VERSION}" _GNU_SOURCE)
@@ -157,6 +158,7 @@ if(RUN7_TESTS)
 endif()
 
 install(TARGETS run7 DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(PROGRAMS data/run7-actions DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES data/run7.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES data/run7-autostart.desktop DESTINATION ${CMAKE_INSTALL_FULL_SYSCONFDIR}/xdg/autostart RENAME run7.desktop)
 
@@ -165,8 +167,8 @@ configure_file(data/run7-browser-host.in run7-browser-host @ONLY)
 configure_file(data/io.github.buggingdev.run7.json.in io.github.buggingdev.run7.json @ONLY)
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/run7-browser.xpi"
     COMMAND ${CMAKE_COMMAND} -E tar cf "${CMAKE_CURRENT_BINARY_DIR}/run7-browser.xpi"
-        --format=zip manifest.json popup.html popup.js background.js
-    DEPENDS browser/manifest.json browser/popup.html browser/popup.js browser/background.js
+        --format=zip manifest.json popup.html popup.js background.js page-content.js
+    DEPENDS browser/manifest.json browser/popup.html browser/popup.js browser/background.js browser/page-content.js
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/browser")
 add_custom_target(run7-browser ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/run7-browser.xpi")
 install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/run7-browser-host" DESTINATION ${CMAKE_INSTALL_LIBEXECDIR})

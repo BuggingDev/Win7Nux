@@ -39,6 +39,11 @@ main() {
     sudo bash "$(readlink -f "${BASH_SOURCE[0]}")" --root-part ||
         die "$(t 'system restore failed; fix the error and run the uninstall again' 'sistem geri yüklenemedi; hatayı giderip kaldırmayı yeniden çalıştır')"
 
+    local mpv_link=$cfg/mpv/scripts/win7nux.lua
+    if [ "$(readlink "$mpv_link")" = "$W7N_PREFIX/config/mpv/win7nux.lua" ]; then
+        rm -- "$mpv_link"
+    fi
+
     # ------------------------------------------------ user settings back
     if [ -d "$b/config" ]; then
         while IFS= read -r -d '' f; do

@@ -8,6 +8,7 @@
 #include "settings.h"
 
 #include <gio/gio.h>
+#include <gio/gdesktopappinfo.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -24,7 +25,9 @@ struct Runner
 struct Query
 {
     char *text, *folded;
+    char **favorites;
     GPtrArray *results;
+    bool needs_sort;
     GCancellable *cancellable;
     int pending;
     QueryChanged changed;
@@ -78,6 +81,7 @@ static void result_free(gpointer data)
     g_free(r->icon);
     g_free(r->category);
     g_free(r->target);
+    g_free(r->argument);
     g_free(r);
 }
 
@@ -135,24 +139,15 @@ static int history_boost(const char *id)
 
 // --- Local answers
 
-static int keyword_score(const char *keywords, const char *query)
+static int keyword_score(const char *const *keywords, const char *query)
 {
     if (!keywords)
         return 0;
     int best = 0;
-    for (const char *line = keywords; *line;)
+    for (; *keywords && best < 100; ++keywords)
     {
-        const char *end = strchr(line, '\n');
-        size_t length = end ? (size_t)(end - line) : strlen(line);
-        if (length > 0)
-        {
-            g_autofree char *keyword = g_strndup(line, length);
-            g_strstrip(keyword);
-            best = MAX(best, match_text(keyword, query));
-        }
-        if (!end)
-            break;
-        line = end + 1;
+        const int score = match_text(*keywords, query);
+        best = MAX(best, score);
     }
     return best;
 }
@@ -160,13 +155,40 @@ static int keyword_score(const char *keywords, const char *query)
 static int app_score(const App *a, const char *q)
 {
     int s = match_text(a->f_name, q);
-    s = MAX(s, match_text(a->f_generic, q) - 20);
-    s = MAX(s, keyword_score(a->f_keywords, q) - 25);
-    s = MAX(s, match_text(a->f_exec, q) - 15);
-    int comment = match_text(a->f_comment, q);
-    if (comment >= 75 && strlen(q) >= 3)
-        s = MAX(s, comment - 45);
+    // An exact match scores 100. Skip fields whose penalty rules out
+    // improving the current result, and evaluate each match only once.
+    if (s < 85)
+    {
+        int exec = match_text(a->f_exec, q) - 15;
+        s = MAX(s, exec);
+    }
+    if (s < 80)
+    {
+        int generic = match_text(a->f_generic, q) - 20;
+        s = MAX(s, generic);
+    }
+    if (s < 75)
+    {
+        int keyword = keyword_score((const char *const *)a->keyword_phrases, q) - 25;
+        s = MAX(s, keyword);
+    }
+    if (s < 55 && strlen(q) >= 3)
+    {
+        int comment = match_text(a->f_comment, q);
+        if (comment >= 75)
+            s = MAX(s, comment - 45);
+    }
     return s;
+}
+
+static Result *app_result(const App *app, int score)
+{
+    const char *subtitle = app->generic && g_utf8_collate(app->generic, app->name) != 0 ? app->generic : app->comment;
+    if (app->setting && app->comment)
+        subtitle = app->comment;
+    g_autofree char *id = g_strconcat("app:", app->id, NULL);
+    return result_new(app->setting ? KIND_SETTING : KIND_APP, id, app->name, subtitle, app->icon,
+        app->setting ? T("System Settings") : T("Applications"), app->path, score + history_boost(id));
 }
 
 static void find_apps(Query *query)
@@ -176,15 +198,16 @@ static void find_apps(Query *query)
     {
         const App *a = g_ptr_array_index(all, i);
         int score = app_score(a, query->folded);
-        if (score <= 0)
-            continue;
-        const char *subtitle = a->generic && g_utf8_collate(a->generic, a->name) != 0 ? a->generic : a->comment;
-        if (a->setting && a->comment)
-            subtitle = a->comment;
-        g_autofree char *id = g_strconcat("app:", a->id, NULL);
-        Result *r = result_new(a->setting ? KIND_SETTING : KIND_APP, id, a->name, subtitle, a->icon,
-                               a->setting ? T("System Settings") : T("Applications"), a->path, score + history_boost(id));
-        g_ptr_array_add(query->results, r);
+        if (score > 0)
+            g_ptr_array_add(query->results, app_result(a, score));
+    }
+    if (query->results->len)
+        return;
+    for (guint i = 0; i < all->len; ++i)
+    {
+        const App *app = g_ptr_array_index(all, i);
+        if (match_typo(app->f_name, query->folded) || match_typo(app->f_generic, query->folded))
+            g_ptr_array_add(query->results, app_result(app, 40));
     }
 }
 
@@ -215,7 +238,13 @@ static void find_path(Query *query)
     if (text[0] != '/' && text[0] != '~' && !g_str_has_prefix(text, "file://"))
         return;
     g_autofree char *path = expand_home(text);
-    if (!path || !g_file_test(path, G_FILE_TEST_EXISTS))
+    if (path)
+        query_add_path(query, path);
+}
+
+void query_add_path(Query *query, const char *path)
+{
+    if (!g_path_is_absolute(path) || !g_file_test(path, G_FILE_TEST_EXISTS))
         return;
     bool folder = g_file_test(path, G_FILE_TEST_IS_DIR);
     const char *icon = "folder";
@@ -301,14 +330,14 @@ static const struct
     const char *action;
     const char *title;
     const char *icon;
-    const char *words;  // folded, one a line
+    const char *words[7];  // folded phrases, NULL terminated
 } Power[] = {
-    { "lock", "Lock Screen", "system-lock-screen", "lock\nlock screen\nkilitle\nekrani kilitle" },
-    { "logout", "Log Out", "system-log-out", "log out\nlogout\nsign out\noturumu kapat\ncikis yap" },
-    { "shutdown", "Shut Down", "system-shutdown", "shut down\nshutdown\npower off\nturn off\nbilgisayari kapat\nkapat" },
-    { "reboot", "Restart", "system-reboot", "restart\nreboot\nyeniden baslat" },
-    { "suspend", "Sleep", "system-suspend", "sleep\nsuspend\nuyku\nuyut" },
-    { "hibernate", "Hibernate", "system-suspend-hibernate", "hibernate\nhazirda beklet" },
+    { "lock", "Lock Screen", "system-lock-screen", { "lock", "lock screen", "kilitle", "ekrani kilitle" } },
+    { "logout", "Log Out", "system-log-out", { "log out", "logout", "sign out", "oturumu kapat", "cikis yap" } },
+    { "shutdown", "Shut Down", "system-shutdown", { "shut down", "shutdown", "power off", "turn off", "bilgisayari kapat", "kapat" } },
+    { "reboot", "Restart", "system-reboot", { "restart", "reboot", "yeniden baslat" } },
+    { "suspend", "Sleep", "system-suspend", { "sleep", "suspend", "uyku", "uyut" } },
+    { "hibernate", "Hibernate", "system-suspend-hibernate", { "hibernate", "hazirda beklet" } },
 };
 
 static void find_power(Query *query)
@@ -318,7 +347,9 @@ static void find_power(Query *query)
     for (size_t i = 0; i < G_N_ELEMENTS(Power); ++i)
     {
         g_autofree char *title = fold(T(Power[i].title));
-        int score = MAX(keyword_score(Power[i].words, query->folded), match_text(title, query->folded));
+        int keywords = keyword_score(Power[i].words, query->folded);
+        int title_score = match_text(title, query->folded);
+        int score = MAX(keywords, title_score);
         if (score < 75)
             continue;
         g_autofree char *id = g_strconcat("power:", Power[i].action, NULL);
@@ -512,8 +543,6 @@ static void runners_load(void)
     g_ptr_array_free(folders, TRUE);
 }
 
-static void query_sort(Query *query);
-
 static gboolean query_notify(gpointer data)
 {
     Query *query = data;
@@ -548,84 +577,128 @@ static void add_matches(GPtrArray *results, Runner *runner, GVariant *reply)
     g_variant_iter_free(matches);
 }
 
-static void match_done(GObject *source, GAsyncResult *result, gpointer data)
+static RunnerCall *runner_call(Query *query, Runner *runner)
 {
-    RunnerCall *call = data;
-    g_autoptr(GError) error = NULL;
-    GVariant *reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, &error);
-    bool cancelled = g_cancellable_is_cancelled(call->cancellable);
-    g_object_unref(call->cancellable);
-    if (cancelled)
-    {
-        if (reply)
-            g_variant_unref(reply);
-        g_free(call);
-        return;  // the query is gone
-    }
-    Query *query = call->query;
-    Runner *runner = call->runner;
-    g_free(call);
-    query->pending--;
-    if (!reply)
-    {
-        g_debug("runner %s: %s", runner->id, error->message);
-    }
-    else
-    {
-        add_matches(query->results, runner, reply);
-        g_variant_unref(reply);
-        query_sort(query);
-    }
-    if (!query->notify)
-        query->notify = g_idle_add(query_notify, query);
-}
-
-static void ask_runner(Query *query, Runner *runner, const char *service)
-{
-    RunnerCall *call = g_new0(RunnerCall, 1);
+    RunnerCall *call = g_new(RunnerCall, 1);
     call->query = query;
     call->cancellable = g_object_ref(query->cancellable);
     call->runner = runner;
     query->pending++;
+    return call;
+}
+
+// query_free cancels before freeing the query. Only the cancellable is
+// guaranteed to outlive an outstanding connection, discovery or match call.
+static Query *finish_call(RunnerCall *call)
+{
+    Query *query = g_cancellable_is_cancelled(call->cancellable) ? NULL : call->query;
+    g_object_unref(call->cancellable);
+    g_free(call);
+    if (query)
+        query->pending--;
+    return query;
+}
+
+static void notify_results(Query *query)
+{
+    if (query->changed && !query->notify)
+        query->notify = g_idle_add(query_notify, query);
+}
+
+static void match_done(GObject *source, GAsyncResult *result, gpointer data)
+{
+    RunnerCall *call = data;
+    Runner *runner = call->runner;
+    g_autoptr(GError) error = NULL;
+    g_autoptr(GVariant) reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, &error);
+    Query *query = finish_call(call);
+    if (!query)
+        return;
+    guint before = query->results->len;
+    if (!reply)
+        g_debug("runner %s: %s", runner->id, error->message);
+    else
+        add_matches(query->results, runner, reply);
+    if (query->results->len != before)
+        query->needs_sort = true;
+    if (query->results->len != before || !query->pending)
+        notify_results(query);
+}
+
+static void ask_runner(Query *query, Runner *runner, const char *service)
+{
     g_hash_table_insert(used, g_strdup(service), g_strdup(runner->path));
     g_dbus_connection_call(bus, service, runner->path, "org.kde.krunner1", "Match", g_variant_new("(s)", query->text),
                            G_VARIANT_TYPE("(a(sssida{sv}))"), G_DBUS_CALL_FLAGS_NONE, RUNNER_TIMEOUT_MS, query->cancellable,
-                           match_done, call);
+                           match_done, runner_call(query, runner));
+}
+
+static void names_done(GObject *source, GAsyncResult *result, gpointer data)
+{
+    g_autoptr(GVariant) reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, NULL);
+    Query *query = finish_call(data);
+    if (!query)
+        return;
+    if (reply)
+    {
+        g_auto(GStrv) names = NULL;
+        g_variant_get(reply, "(^as)", &names);
+        for (guint i = 0; i < runners->len; ++i)
+        {
+            Runner *runner = g_ptr_array_index(runners, i);
+            if (!runner->wildcard)
+                continue;
+            for (char **name = names; *name; ++name)
+                if (g_str_has_prefix(*name, runner->service))
+                    ask_runner(query, runner, *name);
+        }
+    }
+    if (!query->pending)
+        notify_results(query);
+}
+
+static void dispatch_runners(Query *query)
+{
+    bool discover = false;
+    for (guint i = 0; i < runners->len; ++i)
+    {
+        Runner *runner = g_ptr_array_index(runners, i);
+        if (runner->wildcard)
+            discover = true;
+        else
+            ask_runner(query, runner, runner->service);
+    }
+    if (discover)
+        g_dbus_connection_call(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                               "ListNames", NULL, G_VARIANT_TYPE("(as)"), G_DBUS_CALL_FLAGS_NONE, 500,
+                               query->cancellable, names_done, runner_call(query, NULL));
+}
+
+static void bus_ready(GObject *source, GAsyncResult *result, gpointer data)
+{
+    g_autoptr(GDBusConnection) connection = g_bus_get_finish(result, NULL);
+    Query *query = finish_call(data);
+    if (!query)
+        return;
+    if (!bus)
+        bus = g_steal_pointer(&connection);
+    if (bus)
+        dispatch_runners(query);
+    if (!query->pending)
+        notify_results(query);
 }
 
 static void ask_runners(Query *query)
 {
+    if (g_utf8_strlen(query->text, -1) < 2)
+        return;
     runners_load();
-    if (!runners->len || g_utf8_strlen(query->text, -1) < 2)
+    if (!runners->len)
         return;
-    if (!bus)
-        bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
-    if (!bus)
-        return;
-    g_auto(GStrv) names = NULL;
-    for (guint i = 0; i < runners->len; ++i)
-    {
-        Runner *runner = g_ptr_array_index(runners, i);
-        if (!runner->wildcard)
-        {
-            ask_runner(query, runner, runner->service);
-            continue;
-        }
-        if (!names)
-        {
-            GVariant *reply = g_dbus_connection_call_sync(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-                                                          "ListNames", NULL, G_VARIANT_TYPE("(as)"), G_DBUS_CALL_FLAGS_NONE, 500, NULL, NULL);
-            if (!reply)
-                continue;
-            g_variant_get(reply, "(^as)", &names);
-            g_variant_unref(reply);
-        }
-        for (char **name = names; *name; ++name)
-        {
-            if (g_str_has_prefix(*name, runner->service))
-                ask_runner(query, runner, *name);
-        }
-    }
+    if (bus)
+        dispatch_runners(query);
+    else
+        g_bus_get(G_BUS_TYPE_SESSION, query->cancellable, bus_ready, runner_call(query, NULL));
 }
 
 // --- Order: SevenStart's. Programs first, settings next, the other categories
@@ -661,6 +734,9 @@ static int compare_results(gconstpointer pa, gconstpointer pb, gpointer data)
 
 static void query_sort(Query *query)
 {
+    query->needs_sort = false;
+    if (query->results->len < 2)
+        return;
     GHashTable *groups = g_hash_table_new_full(g_str_hash, g_str_equal, NULL, g_free);
     for (guint i = 0; i < query->results->len; ++i)
     {
@@ -691,6 +767,7 @@ Query *query_new(const char *text, QueryChanged changed, void *data)
     Query *query = g_new0(Query, 1);
     query->text = g_strstrip(g_strdup(text));
     query->folded = fold(query->text);
+    query->favorites = settings_get_list("Launcher", "Favorites");
     query->results = g_ptr_array_new_with_free_func(result_free);
     query->cancellable = g_cancellable_new();
     query->changed = changed;
@@ -699,23 +776,81 @@ Query *query_new(const char *text, QueryChanged changed, void *data)
         return query;
     find_apps(query);
     find_calculation(query);
+    const guint before_path = query->results->len;
     find_path(query);
+    const bool has_path = query->results->len != before_path;
     find_url(query);
     find_command(query);
     find_power(query);
-    query_sort(query);
-    // The web search comes last, whatever else there is
-    bool address = query->results->len > 0 && ((Result *)g_ptr_array_index(query->results, 0))->kind == KIND_PATH;
-    if (!address)
+    // Only an existing path can suppress the web suggestion. Other searches
+    // can wait to sort until the browser tabs have also been added.
+    if (has_path)
+        query_sort(query);
+    if (!has_path || ((Result *)g_ptr_array_index(query->results, 0))->kind != KIND_PATH)
+    {
         find_web(query);
+        query->needs_sort = true;
+    }
     ask_runners(query);
-    query_sort(query);
     return query;
 }
 
 GPtrArray *query_results(Query *query)
 {
+    // Sort a batch of tabs or runner replies once, at the point of use.
+    if (query->needs_sort)
+        query_sort(query);
     return query->results;
+}
+
+Query *query_result_actions(const Result *selected)
+{
+    Query *menu = query_new("", NULL, NULL);
+    if (selected->kind == KIND_APP || selected->kind == KIND_SETTING)
+    {
+        g_autoptr(GDesktopAppInfo) info = g_desktop_app_info_new_from_filename(selected->target);
+        const char *const *actions = info ? g_desktop_app_info_list_actions(info) : NULL;
+        for (const char *const *id = actions; id && *id; ++id)
+        {
+            g_autofree char *title = g_desktop_app_info_get_action_name(info, *id);
+            Result *action = result_new(KIND_DESKTOP_ACTION, *id, title, selected->title,
+                selected->icon, T("Application actions"), selected->target, 100);
+            action->argument = g_strdup(*id);
+            g_ptr_array_add(menu->results, action);
+        }
+    }
+    else if (selected->kind == KIND_PATH || selected->kind == KIND_DOCUMENT)
+    {
+        const char *path = selected->target;
+        g_autofree char *parent = g_path_get_dirname(path);
+        const char *category = T("File actions");
+        g_ptr_array_add(menu->results, result_new(KIND_PATH, "open", T("Open"), path, selected->icon, category, path, 100));
+        g_ptr_array_add(menu->results, result_new(KIND_PATH, "parent", T("Open containing folder"), parent,
+            "folder", category, parent, 100));
+        if (g_file_test(path, G_FILE_TEST_IS_REGULAR))
+        {
+            g_ptr_array_add(menu->results, result_new(KIND_PREVIEW, "preview", T("Preview file"), path,
+                "document-preview", category, path, 100));
+            g_autofree char *type = g_content_type_guess(path, NULL, 0, NULL);
+            GList *apps = type ? g_app_info_get_all_for_type(type) : NULL;
+            for (GList *item = apps; item && menu->results->len < MAX_RESULTS; item = item->next)
+            {
+                GAppInfo *app = item->data;
+                if (!G_IS_DESKTOP_APP_INFO(app) || !g_app_info_should_show(app) || !g_app_info_get_id(app))
+                    continue;
+                const char *desktop = g_desktop_app_info_get_filename(G_DESKTOP_APP_INFO(app));
+                if (!desktop)
+                    continue;
+                g_autofree char *label = g_strdup_printf(T("Open with %s"), g_app_info_get_display_name(app));
+                Result *action = result_new(KIND_OPEN_WITH, g_app_info_get_id(app), label, path,
+                    "application-x-executable", category, path, 100);
+                action->argument = g_strdup(desktop);
+                g_ptr_array_add(menu->results, action);
+            }
+            g_list_free_full(apps, g_object_unref);
+        }
+    }
+    return menu;
 }
 
 Query *query_action(const char *title, const char *subtitle, const char *command)
@@ -723,6 +858,112 @@ Query *query_action(const char *title, const char *subtitle, const char *command
     Query *query = query_new("", NULL, NULL);
     query_add_action(query, title, subtitle, "system-run", command, false);
     return query;
+}
+
+static const char *saved_group_prefix(Kind kind)
+{
+    return kind == KIND_WORKSPACE ? "Workspace " : "Workflow ";
+}
+
+static Result *saved_result(Kind kind, const char *name)
+{
+    bool workspace = kind == KIND_WORKSPACE;
+    g_autofree char *group = g_strconcat(saved_group_prefix(kind), name, NULL);
+    g_autofree char *saved = settings_get(group, workspace ? "Location" : "Definition");
+    if (!saved || !*name)
+        return NULL;
+    g_autofree char *id = g_strconcat(workspace ? "workspace:" : "workflow:", name, NULL);
+    g_autofree char *command = g_strconcat(workspace ? "open workspace " : "run workflow ", name, NULL);
+    return result_new(kind, id, name, T(workspace ? "Open a workspace" : "Run a saved workflow"),
+        workspace ? "folder" : "system-run", T(workspace ? "Saved workspaces" : "Saved workflows"), command, 100);
+}
+
+Query *query_saved(Kind kind, const char *name)
+{
+    Query *query = query_new("", NULL, NULL);
+    if (name)
+    {
+        Result *result = saved_result(kind, name);
+        if (result)
+            g_ptr_array_add(query->results, result);
+        return query;
+    }
+    const char *prefix = saved_group_prefix(kind);
+    g_auto(GStrv) groups = settings_groups();
+    for (char **group = groups; group && *group; ++group)
+    {
+        if (!g_str_has_prefix(*group, prefix))
+            continue;
+        Result *result = saved_result(kind, *group + strlen(prefix));
+        if (result)
+            g_ptr_array_add(query->results, result);
+    }
+    query_sort(query);
+    return query;
+}
+
+bool result_can_pin(const Result *result)
+{
+    return result && (result->kind == KIND_APP || result->kind == KIND_SETTING ||
+        result->kind == KIND_WORKSPACE || result->kind == KIND_WORKFLOW);
+}
+
+bool result_is_pinned(const Query *query, const Result *result)
+{
+    return result_can_pin(result) && query->favorites &&
+        g_strv_contains((const char *const *)query->favorites, result->id);
+}
+
+bool query_toggle_pin(Query *query, const Result *result)
+{
+    if (!result_can_pin(result))
+        return false;
+    g_auto(GStrv) current = settings_get_list("Launcher", "Favorites");
+    g_autoptr(GPtrArray) next = g_ptr_array_new();
+    if (!current || !g_strv_contains((const char *const *)current, result->id))
+        g_ptr_array_add(next, result->id);
+    for (char **id = current; id && *id; ++id)
+        if (!g_str_equal(*id, result->id))
+            g_ptr_array_add(next, *id);
+    if (!settings_set_list("Launcher", "Favorites", (const char *const *)next->pdata, next->len))
+        return false;
+    g_strfreev(query->favorites);
+    query->favorites = settings_get_list("Launcher", "Favorites");
+    return true;
+}
+
+static Result *favorite_result(const char *id)
+{
+    if (g_str_has_prefix(id, "workspace:"))
+        return saved_result(KIND_WORKSPACE, id + strlen("workspace:"));
+    if (g_str_has_prefix(id, "workflow:"))
+        return saved_result(KIND_WORKFLOW, id + strlen("workflow:"));
+    if (!g_str_has_prefix(id, "app:"))
+        return NULL;
+    GPtrArray *apps = apps_all();
+    const char *desktop_id = id + strlen("app:");
+    for (guint i = 0; i < apps->len; ++i)
+    {
+        const App *app = g_ptr_array_index(apps, i);
+        if (g_str_equal(app->id, desktop_id))
+            return app_result(app, 100);
+    }
+    return NULL;
+}
+
+void query_add_favorites(Query *query)
+{
+    if (!query->favorites || !*query->favorites)
+        return;
+    g_autoptr(GHashTable) seen = g_hash_table_new(g_str_hash, g_str_equal);
+    for (char **id = query->favorites; *id && query->results->len < MAX_RESULTS; ++id)
+    {
+        if (!g_hash_table_add(seen, *id))
+            continue;
+        Result *result = favorite_result(*id);
+        if (result)
+            g_ptr_array_add(query->results, result);
+    }
 }
 
 void query_add_action(Query *query, const char *title, const char *detail, const char *icon,
@@ -740,7 +981,7 @@ void query_add_tab(Query *query, const char *title, const char *url, const char 
         url, "internet-web-browser", T("Browser tabs"), target ? target : url, 100);
     result->category_relevance = 75;
     g_ptr_array_add(query->results, result);
-    query_sort(query);
+    query->needs_sort = true;
 }
 
 void query_add_document(Query *query, const char *path, const char *snippet, int position)
@@ -754,6 +995,13 @@ void query_add_document(Query *query, const char *path, const char *snippet, int
         position > 0 ? "application-pdf" : "text-plain", T("File contents"), path, 100);
     result->position = position;
     g_ptr_array_add(query->results, result);
+}
+
+void query_add_notice(Query *query, const char *title, const char *detail)
+{
+    g_autofree char *id = g_strdup_printf("notice:%u", query->results->len);
+    g_ptr_array_add(query->results, result_new(KIND_INFO, id, title, detail,
+        "folder-download", T("Downloads"), NULL, 100));
 }
 
 bool query_pending(Query *query)
@@ -770,6 +1018,7 @@ void query_free(Query *query)
     if (query->notify)
         g_source_remove(query->notify);
     g_ptr_array_free(query->results, TRUE);
+    g_strfreev(query->favorites);
     g_free(query->text);
     g_free(query->folded);
     g_free(query);
@@ -824,6 +1073,26 @@ bool result_run(const Result *r, const char *token)
         case KIND_COMMAND:
             ok = launch_command(r->target, NULL, token);
             break;
+        case KIND_DESKTOP_ACTION:
+        {
+            g_autoptr(GDesktopAppInfo) info = g_desktop_app_info_new_from_filename(r->target);
+            const char *const *actions = info ? g_desktop_app_info_list_actions(info) : NULL;
+            if (!actions || !g_strv_contains(actions, r->argument))
+                break;
+            g_autoptr(GAppLaunchContext) context = g_app_launch_context_new();
+            if (token)
+                g_app_launch_context_setenv(context, "XDG_ACTIVATION_TOKEN", token);
+            g_desktop_app_info_launch_action(info, r->argument, context);
+            return true;
+        }
+        case KIND_OPEN_WITH:
+        {
+            g_autofree char *uri = g_filename_to_uri(r->target, NULL, NULL);
+            const char *uris[] = { uri, NULL };
+            return uri && launch_desktop_uris(r->argument, uris, token);
+        }
+        case KIND_PREVIEW:
+            return launch_preview(r->target, token);
         case KIND_PATH:
         case KIND_URL:
         case KIND_WEB:
@@ -855,6 +1124,9 @@ bool result_run(const Result *r, const char *token)
         case KIND_ACTION:
         case KIND_INPUT:
         case KIND_TAB:
+        case KIND_WORKSPACE:
+        case KIND_WORKFLOW:
+        case KIND_INFO:
             return false;
     }
     if (ok && r->kind != KIND_WEB)

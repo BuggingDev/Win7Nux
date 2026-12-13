@@ -45,6 +45,9 @@ Item {
     readonly property bool sliderPressed: slider.pressed
 
     readonly property bool muted: pulseObject ? pulseObject.muted : false
+    readonly property string muteTip: Qt.locale().name.startsWith("tr")
+        ? (muted ? "%1 sesini aç" : "%1 sesini kapat").arg(label)
+        : (muted ? i18n("Unmute %1", label) : i18n("Mute %1", label))
 
     // Every line keeps its name and slider at the same distance from the
     // left, whatever the size of its icon
@@ -100,7 +103,7 @@ Item {
 
         PlasmaCore.ToolTipArea {
             anchors.fill: parent
-            mainText: row.muted ? i18n("Unmute %1", row.label) : i18n("Mute %1", row.label)
+            mainText: row.muteTip
         }
     }
 
@@ -298,7 +301,7 @@ Item {
         // Windows 7: "Mute Speakers", "Unmute System Sounds"
         PlasmaCore.ToolTipArea {
             anchors.fill: parent
-            mainText: row.muted ? i18n("Unmute %1", row.label) : i18n("Mute %1", row.label)
+            mainText: row.muteTip
         }
     }
 }

@@ -27,6 +27,20 @@ static bool check(QJSEngine &engine, const char *script)
     return true;
 }
 
+static bool checkDesktop(QJSEngine &engine, const QString &method, const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return false;
+    auto test = engine.globalObject().property(method);
+    if (!test.isCallable())
+        return false;
+    const auto result = test.call({QJSValue(QString::fromUtf8(file.readAll()))});
+    if (result.isError())
+        fprintf(stderr, "%s: %s\n", qPrintable(path), qPrintable(result.toString()));
+    return !result.isError();
+}
+
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
@@ -35,6 +49,11 @@ int main(int argc, char **argv)
     const QString base = QString::fromLocal8Bit(argv[1]);
     QJSEngine lyrics;
     QJSEngine css;
+    QJSEngine desktop;
+    if (!load(desktop, QStringLiteral("tests/desktop.js")) ||
+        !checkDesktop(desktop, QStringLiteral("startMenu"), QStringLiteral("config/sevenstart/10-recent-programs-once.patch")) ||
+        !checkDesktop(desktop, QStringLiteral("volume"), QStringLiteral("config/volume/Win7NuxFlyout.qml")))
+        return 1;
     if (!load(lyrics, base + QStringLiteral("/lyrics.js")) || !load(css, base + QStringLiteral("/mpcss.js")))
         return 1;
     const bool enhancedLrc = check(lyrics, R"JS(
@@ -47,7 +66,7 @@ int main(int argc, char **argv)
             + '      - text: "Bir "\n        start_ms: 1000\n'
             + '      - text: "şarkı"\n        start_ms: 1600\n';
         const timed = decode({lyricsfile: yaml, duration: 100}, 105);
-        timed.mode === "word" && timed.lines[0].text === "Bir şarkı" && timed.lines[0].words[1].t === 1680;
+        timed.mode === "word" && timed.lines[0].text === "Bir şarkı" && timed.lines[0].words[1].t === 1600;
     )JS");
     const bool fallback = check(lyrics, R"JS(
         decode({lyricsfile: "{truncated", plainLyrics: "Bir şarkı"}, 0).mode === "plain"

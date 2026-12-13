@@ -5,9 +5,11 @@
 // pacman questions it refuses. Build with cmake -DRUN7_TESTS=ON.
 
 #include "../src/tools.h"
+#include "../src/apps.h"
 #include "../src/json.h"
 #include "../src/jobs.h"
 #include "../src/local.h"
+#include "../src/settings.h"
 
 #include <cairo.h>
 #include <cairo-pdf.h>
@@ -638,11 +640,170 @@ static void local_actions(const char *home)
         "OCR, shared tabs and workspace operations stay on the explicit local path");
 }
 
+static const Result *search_result_at(Query *query, guint index)
+{
+    GPtrArray *results = query_results(query);
+    return index < results->len ? g_ptr_array_index(results, index) : NULL;
+}
+
+static void mock_match(GDBusConnection *bus, const char *sender, const char *path, const char *interface,
+                       const char *method, GVariant *parameters, GDBusMethodInvocation *invocation, gpointer data)
+{
+    GVariantBuilder matches;
+    g_variant_builder_init(&matches, G_VARIANT_TYPE("a(sssida{sv})"));
+    g_variant_builder_add(&matches, "(sssida{sv})", "item", "Mock window", "window", 90, 0.9, NULL);
+    g_dbus_method_invocation_return_value(invocation, g_variant_new("(a(sssida{sv}))", &matches));
+}
+
+static void runner_changed(Query *query, void *data)
+{
+    check(data != NULL, "cancelled searches never notify");
+    if (data && !query_pending(query))
+        g_main_loop_quit(t.loop);
+}
+
+// Called only in a private dbus-run-session. Match the test connection by
+// wildcard so the query has to finish ListNames before sending Match.
+static void runner_search(const char *home)
+{
+    static const GDBusInterfaceVTable vtable = { mock_match };
+    g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+    g_assert_nonnull(bus);
+    g_autoptr(GDBusNodeInfo) node = g_dbus_node_info_new_for_xml(
+        "<node><interface name='org.kde.krunner1'><method name='Match'><arg type='s' direction='in'/>"
+        "<arg type='a(sssida{sv})' direction='out'/></method></interface></node>", NULL);
+    guint id = g_dbus_connection_register_object(bus, "/Runner", node->interfaces[0], &vtable, NULL, NULL, NULL);
+    g_assert_cmpuint(id, >, 0);
+    g_autofree char *plugin = g_strdup_printf("[Desktop Entry]\nName=Test\nX-Plasma-API=DBus\n"
+        "X-Plasma-DBusRunner-Service=%s*\nX-Plasma-DBusRunner-Path=/Runner\nX-KDE-PluginInfo-Name=run7mock\n",
+        g_dbus_connection_get_unique_name(bus));
+    put(home, ".local/share/krunner/dbusplugins/mock.desktop", plugin);
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        // First cancel while connecting, then while listing names on a warm bus.
+        query_free(query_new("previous", runner_changed, NULL));
+        Query *query = query_new("run7mock", runner_changed, t.loop);
+        check(query_pending(query) && query_results(query)->len, "local results while discovery is pending");
+        guint timeout = g_timeout_add_seconds(5, too_long, NULL);
+        g_main_loop_run(t.loop);
+        if (g_main_context_find_source_by_id(NULL, timeout))
+            g_source_remove(timeout);
+        bool found = false;
+        GPtrArray *results = query_results(query);
+        for (guint i = 0; i < results->len; ++i)
+        {
+            const Result *r = g_ptr_array_index(results, i);
+            found |= r->kind == KIND_RUNNER && g_str_equal(r->title, "Mock window");
+        }
+        check(!query_pending(query) && found, "wildcard runner finished and returned a result");
+        query_free(query);
+    }
+    g_dbus_connection_unregister_object(bus, id);
+}
+
+static void launcher_favorites(const char *home)
+{
+    Query *tabs = query_new("", NULL, NULL);
+    for (int i = 95; i >= 0; --i)
+    {
+        g_autofree char *title = g_strdup_printf("Tab %02d", i);
+        query_add_tab(tabs, title, title, NULL);
+    }
+    check(query_results(tabs)->len == 60 && g_str_equal(search_result_at(tabs, 0)->title, "Tab 00") &&
+          g_str_equal(search_result_at(tabs, 59)->title, "Tab 59"), "tab batches are sorted before applying the limit");
+    query_free(tabs);
+
+    JsonObject *saved = local_call("workflow_save",
+        "{\"definition\":\"Faturalar; Arşiv | selection | ~ | copy\"}", NO_CARD);
+    check(saved && bool_member(saved, "workflow_saved", false), "the workflow can be saved before pinning it");
+
+    Query *workspaces = query_saved(KIND_WORKSPACE, NULL);
+    Query *workflows = query_saved(KIND_WORKFLOW, NULL);
+    Query *apps = query_new("Fakeview Picture Viewer", NULL, NULL);
+    const Result *workspace = search_result_at(workspaces, 0);
+    const Result *workflow = search_result_at(workflows, 0);
+    const Result *app = search_result_at(apps, 0);
+    check(workspace && workspace->kind == KIND_WORKSPACE && g_str_equal(workspace->target, "open workspace Deneme"),
+        "the workspace list offers an executable entry for the saved workspace");
+    check(workflow && workflow->kind == KIND_WORKFLOW && g_str_equal(workflow->target, "run workflow Faturalar; Arşiv"),
+        "the workflow list runs the saved recipe through the normal action command");
+    check(app && app->kind == KIND_APP && g_str_equal(app->id, "app:run7-fake-viewer.desktop"),
+        "the app search finds the installed desktop entry");
+    check(query_toggle_pin(workspaces, workspace) && query_toggle_pin(apps, app) &&
+        query_toggle_pin(workflows, workflow) && result_is_pinned(workflows, workflow),
+        "pinning independent search results preserves the other favorites");
+
+    g_autofree char *path = at(home, ".config/run7/run7.conf");
+    g_autoptr(GKeyFile) config = g_key_file_new();
+    check(g_key_file_load_from_file(config, path, G_KEY_FILE_NONE, NULL), "favorites are written to the Run7 settings file");
+    g_auto(GStrv) ids = g_key_file_get_string_list(config, "Launcher", "Favorites", NULL, NULL);
+    check(ids && g_strv_length(ids) == 3 && g_str_equal(ids[0], "workflow:Faturalar; Arşiv"),
+        "the saved favorites preserve Unicode, punctuation and pin order");
+
+    Query *landing = query_new("", NULL, NULL);
+    query_add_action(landing, "Explorer action", NULL, "folder", "zip selection", false);
+    query_add_favorites(landing);
+    check(query_results(landing)->len == 4 && search_result_at(landing, 0)->kind == KIND_ACTION &&
+        search_result_at(landing, 1)->kind == KIND_WORKFLOW && search_result_at(landing, 2)->kind == KIND_APP &&
+        search_result_at(landing, 3)->kind == KIND_WORKSPACE, "empty search shows the pins after the Explorer actions");
+    check(!query_toggle_pin(landing, search_result_at(landing, 0)), "transient Explorer actions cannot be pinned");
+    check(query_toggle_pin(landing, search_result_at(landing, 2)) && !result_is_pinned(landing, search_result_at(landing, 2)),
+        "the same shortcut removes a pin");
+    settings_set("Workflow Faturalar; Arşiv", "Definition", NULL);
+    Query *reopened = query_new("", NULL, NULL);
+    query_add_favorites(reopened);
+    const Result *remaining = search_result_at(reopened, 0);
+    check(query_results(reopened)->len == 1 && remaining->kind == KIND_WORKSPACE,
+        "unpinning and a missing recipe leave the valid workspace favorite");
+    query_free(reopened);
+    query_free(landing);
+    query_free(apps);
+    query_free(workflows);
+    query_free(workspaces);
+}
+
 static void workflow_and_recovery(const char *home)
 {
+    check(match_text("system monitor", "system monitor") == 100 &&
+        match_text("system monitor", "sys") == 90 &&
+        match_text("system monitor", "mon") == 80 &&
+        match_text("system monitor", "sm") == 70 &&
+        match_text("system monitor", "mon  sys") == 75 &&
+        match_text("system monitor", "on sys") == 0 &&
+        match_text("system monitor", "yst") == 55 &&
+        match_text("system monitor", "   ") == 0 &&
+        match_text("şablon-düzenle", "düz şab") == 75,
+        "word starts, initials, substrings and multiword UTF-8 queries keep their ranking");
     put(home, "workflow-in/first.txt", "first line\ngaranti numarası 544\n");
     put(home, "workflow-in/second.txt", "second line\n");
     put(home, "workflow-out/.keep", "");
+    check(match_typo("ekran paylasimi", "ekrn paylasimi") && match_typo("waterfox", "waterofx") &&
+        !match_typo("waterfox", "wat") && !match_typo("waterfox", "waterfox"),
+        "fallback matching tolerates one missing letter or transposition");
+    JsonObject *version = local_call("workflow_save", "{\"definition\":\"Sürüm | selection | workflow-out | copy\"}", NO_CARD);
+    check(bool_member(version, "workflow_saved", false), "the first workflow version is saved");
+    version = local_call("workflow_save", "{\"definition\":\"Sürüm | selection | workflow-out | zip belgeler.zip\"}", NO_CARD);
+    check(bool_member(version, "workflow_saved", false), "editing a workflow saves a newer definition");
+    version = local_call("workflow_versions", "{\"name\":\"Sürüm\"}", NO_CARD);
+    check(strstr(string_member(version, "summary", ""), "| copy") != NULL, "the original definition appears in history");
+    version = local_call("workflow_restore", "{\"name\":\"Sürüm\",\"version\":\"1\"}", ALLOW);
+    check(t.asked && bool_member(version, "workflow_saved", false), "restoring a workflow version asks first");
+    version = local_call("workflow_edit", "{\"name\":\"Sürüm\"}", NO_CARD);
+    check(g_str_has_prefix(string_member(version, "input", ""), "save workflow Sürüm | selection") &&
+        g_str_has_suffix(string_member(version, "input", ""), "| copy"), "editing prefills the restored definition");
+    settings_set("Gemini", "ApiKey", "not-for-backup");
+    JsonObject *backup = local_call("settings_export", "{\"path\":\"run7-backup.conf\"}", NO_CARD);
+    g_autofree char *backup_data = NULL;
+    g_autofree char *backup_path = at(home, "run7-backup.conf");
+    check(!has_error(backup) && g_file_get_contents(backup_path, &backup_data, NULL, NULL) &&
+        strstr(backup_data, "[Workflow Sürüm]") && !strstr(backup_data, "not-for-backup"), "backup includes workflows and omits API keys");
+    settings_set("Workflow Sürüm", "Definition", "changed");
+    backup = local_call("settings_import", "{\"path\":\"run7-backup.conf\"}", ALLOW);
+    g_autofree char *restored = settings_get("Workflow Sürüm", "Definition");
+    check(t.asked && !has_error(backup) && g_str_has_suffix(restored ? restored : "", "| copy"), "backup import previews and restores the definition");
+    g_autofree char *still_private = settings_get("Gemini", "ApiKey");
+    check(g_strcmp0(still_private, "not-for-backup") == 0, "restoring portable settings preserves the API key");
+    settings_set("Gemini", "ApiKey", NULL);
     g_autoptr(LocalAction) search = local_action_parse("Son 30 gündeki PDF’lerde “garanti” ara");
     check(search && g_str_equal(search->tool, "find_content") && bool_member(search->args, "pdf_only", false) &&
         g_str_equal(string_member(search->args, "query", ""), "garanti"), "the recent PDF search understands quoted Turkish phrases");
@@ -785,11 +946,24 @@ static bool make_zip(const char *home, const char *zip, const char *const *membe
     return ok && g_spawn_check_wait_status(status, NULL);
 }
 
-int main(void)
+static int finish_tests(const char *home)
+{
+    g_clear_pointer(&t.result, json_object_unref);
+    g_autofree char *remove = g_strdup_printf("rm -rf -- '%s'", home);
+    if (g_str_has_prefix(home, g_get_tmp_dir()) && strstr(home, "run7-tools-"))
+        g_spawn_command_line_sync(remove, NULL, NULL, NULL, NULL);
+    printf("%d of %d passed\n", total - failed, total);
+    return failed ? 1 : 0;
+}
+
+int main(int argc, char **argv)
 {
     g_autofree char *home = g_dir_make_tmp("run7-tools-XXXXXX", NULL);
     g_setenv("HOME", home, TRUE);
     g_unsetenv("XDG_DATA_HOME");
+    g_autofree char *test_programs = at(home, "test-programs");
+    g_autofree char *test_path = g_strconcat(test_programs, ":", g_getenv("PATH") ?: "/usr/bin", NULL);
+    g_setenv("PATH", test_path, TRUE);
     g_autofree char *state_dir = g_build_filename(home, ".local", "state", NULL);
     g_setenv("XDG_STATE_HOME", state_dir, TRUE);
     g_autofree char *config_dir = at(home, ".config");
@@ -802,9 +976,17 @@ int main(void)
     // The optional MPRIS round trip supplies its own bus. Ordinary tests
     // have no media player or KWin and must stay off the user's session bus.
     bool mpris_mock = g_getenv("RUN7_MPRIS_MOCK") != NULL;
-    if (!mpris_mock)
+    bool runner_mock = argc == 2 && g_str_equal(argv[1], "--runner-test");
+    if (runner_mock)
+        g_setenv("XDG_DATA_DIRS", exports, TRUE);
+    else if (!mpris_mock)
         g_test_dbus_unset();
     t.loop = g_main_loop_new(NULL, FALSE);
+    if (runner_mock)
+    {
+        runner_search(home);
+        return finish_tests(home);
+    }
     t.activities = g_string_new(NULL);
     t.sources = g_string_new(NULL);
     t.research = g_string_new(NULL);
@@ -838,6 +1020,7 @@ int main(void)
         "{\"type\":\"extension\",\"defaultLocale\":{\"name\":\"Internal\"},\"hidden\":true}]}");
     put(home, "fp/flatpak/exports/share/applications/org.run7.FakeFlat.desktop",
         "[Desktop Entry]\nType=Application\nName=Fake Flat\nExec=flatpak run org.run7.FakeFlat\n");
+    launcher_favorites(home);
     put(home, "run-me.sh", "#!/bin/sh\necho hi\n");
     g_autofree char *script = at(home, "run-me.sh");
     g_chmod(script, 0755);
@@ -1140,7 +1323,10 @@ int main(void)
 
     // --- The web tools
     tools_forget();
-    check(!tools_web_available(WEB_SEARCH) && !declared("web_search") && !declared("read_page"), "no web tools without a way to the web");
+    g_autofree char *youtube_reader = g_find_program_in_path("yt-dlp");
+    check(!tools_web_available(WEB_SEARCH) && !declared("web_search") &&
+              declared("read_page") == (youtube_reader != NULL),
+          "only the independent YouTube reader can be offered without Google");
     tools_set_web(fake_web);
     check(declared("web_search") && declared("read_page"), "the web tools are offered");
 
@@ -1250,8 +1436,24 @@ int main(void)
     web_replies(WEB_QUOTA, NULL, now + 60);
     o = call("read_page", "{\"url\": \"https://example.org/\"}", NO_CARD);
     check(has_error(o) && strstr(t.activities->str, "quota for reading web pages") && !tools_web_available(WEB_PAGE)
-              && !declared("read_page"),
-          "a used up quota tells the user and is not offered");
+              && declared("read_page") == (youtube_reader != NULL),
+          "a used up quota tells the user and leaves independent YouTube reads available");
+    g_autofree char *extractor = at(test_programs, "yt-dlp");
+    put(home, "test-programs/yt-dlp",
+        "#!/bin/sh\n"
+        "for url do :; done\n"
+        "test \"$url\" = 'https://www.youtube.com/@example/videos' || exit 1\n"
+        "printf '%s\\n' '{\"title\":\"Example channel\",\"entries\":[{\"title\":\"Latest upload\","
+        "\"url\":\"https://www.youtube.com/watch?v=21AvKexTNA0\",\"view_count\":42}]}'\n");
+    check(g_chmod(extractor, 0700) == 0 && declared("read_page"), "the YouTube reader remains available without Google");
+    before = web.asked;
+    o = call("read_page", "{\"url\":\"https://www.youtube.com/@example/videos\"}", NO_CARD);
+    check(o && !has_error(o) && web.asked == before && !t.asked
+              && strstr(string_member(o, "content", ""), "Latest upload · 42 views")
+              && strstr(string_member(o, "content", ""), "https://www.youtube.com/watch?v=")
+              && *string_member(o, "checked_at", ""),
+          "a public YouTube listing returns freshly read entries and links without Google");
+    g_unlink(extractor);
     tools_set_web(fake_web);
     web_replies(WEB_FAILED, NULL, 0);
     o = call("web_search", "{\"query\": \"news\"}", NO_CARD);
@@ -1267,10 +1469,5 @@ int main(void)
     if (mpris_mock)
         mpris_round_trip();
 
-    g_clear_pointer(&t.result, json_object_unref);
-    g_autofree char *remove = g_strdup_printf("rm -rf -- '%s'", home);
-    if (g_str_has_prefix(home, g_get_tmp_dir()) && strstr(home, "run7-tools-"))
-        g_spawn_command_line_sync(remove, NULL, NULL, NULL, NULL);
-    printf("%d of %d passed\n", total - failed, total);
-    return failed ? 1 : 0;
+    return finish_tests(home);
 }

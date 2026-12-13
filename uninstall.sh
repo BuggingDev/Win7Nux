@@ -194,6 +194,10 @@ root_part() {
         /etc/systemd/system/win7nux-heal.service /etc/systemd/system/win7nux-heal.timer
     rm -f /etc/pacman.d/hooks/10-win7nux-guard.hook /etc/pacman.d/hooks/80-win7nux-hidden-apps.hook \
         /etc/pacman.d/hooks/90-win7nux-rebuild.hook
+    rm -f /etc/sysctl.d/99-win7nux-game.conf /etc/security/limits.d/99-win7nux-game.conf
+    if [ -f /etc/gamemode.ini ] && cmp -s /etc/gamemode.ini "$lib/../config/game/gamemode.ini" 2>/dev/null; then
+        rm -f /etc/gamemode.ini
+    fi
     systemctl daemon-reload
 
     # Bring back the file manager while Explorer is still available.

@@ -87,7 +87,20 @@ do_maintenance() {
     install -D -m 644 "$repo/config/win7nux-firstlogin.desktop" /etc/xdg/autostart/win7nux-firstlogin.desktop
     install -D -m 644 "$repo/system/80-win7nux-hidden-apps.hook" /etc/pacman.d/hooks/80-win7nux-hidden-apps.hook
     install_aero_hooks "$repo"
+    install_game_tuning "$repo"
     systemctl enable win7nux-plasma-recovery.service
+}
+
+# Persistent game tunings: kernel values games rely on, file limits for
+# Proton's sync primitives, and GameMode's system configuration. The
+# runtime half (governor, swappiness) is `win7nux game on|off`.
+install_game_tuning() {
+    local repo=$1
+    install -D -m 644 "$repo/config/game/sysctl.conf" /etc/sysctl.d/99-win7nux-game.conf
+    install -D -m 644 "$repo/config/game/limits.conf" /etc/security/limits.d/99-win7nux-game.conf
+    if [ ! -e /etc/gamemode.ini ]; then
+        install -D -m 644 "$repo/config/game/gamemode.ini" /etc/gamemode.ini
+    fi
 }
 
 wsl_maintenance() {
@@ -96,6 +109,7 @@ wsl_maintenance() {
     install -D -m 644 "$1/system/35-win7nux-aero-recovery.conf" \
         /etc/systemd/system/aero-session.service.d/35-win7nux-aero-recovery.conf
     install_aero_hooks "$1"
+    install_game_tuning "$1"
 }
 
 # Windows 7 style desktop gadgets (config/gadgets): Plasma widgets in

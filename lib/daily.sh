@@ -10,7 +10,7 @@ case "$mode" in
     *) die "usage: win7nux daily [check|install]" ;;
 esac
 shift || true
-groups=(files media office desktop backup)
+groups=(files media office desktop backup games)
 if w7n_is_wsl; then
     echo "$(t 'WSL • Check physical devices on the native installation.' 'WSL • Fiziksel aygıtları doğrudan kurulumda dene.')"
 else
@@ -35,6 +35,7 @@ for group in "${requested[@]}"; do
             if grep -Fxq libreoffice-still <<<"$installed"; then packages[0]=libreoffice-still; fi ;;
         desktop) packages=(kate kcalc spectacle plasma-systemmonitor xdg-utils xdg-desktop-portal-kde) ;;
         backup) packages=(kup bup rsync) ;;
+        games) packages=(gamemode lib32-gamemode) ;;
         devices) packages=(powerdevil plasma-nm plasma-pa bluedevil bluez bluez-utils kdeconnect fwupd dosfstools exfatprogs ntfs-3g) ;;
         print) packages=(cups print-manager skanpage sane) ;;
     esac

@@ -164,8 +164,23 @@ ilk ve son araca gider.
 
 ## Oyunlar
 
-Win7Nux oyunlara dokunmaz. Tam ekran oyunlarda ekran yırtılmasına (tearing) izin verilir: en düşük
-gecikme, VRR ile uyumlu. Aero efektleri yalnızca masaüstü pencerelerinde çalışır.
+`win7nux game on`, bu oturumun maksimum performans planıdır: CPU yöneticisini ve enerji tercihini
+performansa (power-profiles-daemon varsa onun üzerinden, yoksa doğrudan) alır, swappiness'i düşürür;
+önceki değerler saklanır ve `win7nux game off` hepsini geri yükler. `win7nux game status` geçerli
+değerleri gösterir, `win7nux game install` GameMode ve kalıcı ayarları kurar (bunlar
+Win7Nux ile birlikte de kurulur): `/etc/sysctl.d` ve `/etc/security/limits.d` içinde yükseltilmiş
+`vm.max_map_count`, `vm.page-cluster=0` ve dosya sınırları, ayrıca sistem genelinde bir
+`/etc/gamemode.ini` (performans yöneticisi, renice, IO önceliği, oyun çalışırken split-lock
+azaltımının kapatılması).
+
+Steam'de oyunları `gamemoderun %command%` ile başlat — GameMode iyileştirmelerini yalnızca oyun
+çalışırken uygular, sonrasında sistemi geri yükler. MangoHud isteğe bağlıdır
+(`sudo pacman -S mangohud`); kuruluysa `mangohud gamemoderun %command%` katmanı da ekler.
+Birden çok oyun aynı anda çalışabilir; GameMode onları sayar. Burada GPU hız aşırtması
+yapılmaz.
+
+Tam ekran oyunlarda ekran yırtılmasına (tearing) izin verilir: en düşük gecikme, VRR ile uyumlu.
+Aero efektleri yalnızca masaüstü pencerelerinde çalışır.
 
 ## Güncellemeler kendiliğinden
 
@@ -196,6 +211,7 @@ gecikme, VRR ile uyumlu. Aero efektleri yalnızca masaüstü pencerelerinde çal
 | `win7nux mpv import [DOSYA]` | [MPV için WMP 12 görünümü](docs/daily.md#mpv) ve kısayolları etkinleştirir |
 | `win7nux daily` | [Günlük kullanım](docs/daily.md) için eksik araçları, dosya ilişkilerini ve boş alanı gösterir |
 | `win7nux profile daily\|light` | Günlük veya Hafif profili uygular |
+| `win7nux game [on\|off\|status\|install]` | bu oturum için maksimum performans oyun modu; `install` GameMode kurar (MangoHud isteğe bağlıdır) |
 | `win7nux widgets export\|import DOSYA` | Win7Nux araçlarının ayarlarını taşır |
 | `win7nux uninstall` | her şeyi kaldırır, eski ayarlarını geri getirir |
 

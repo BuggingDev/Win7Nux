@@ -13,6 +13,7 @@ for script in install.sh uninstall.sh bin/win7nux lib/*.sh tests/*.sh; do bash -
 bash tests/maintenance.sh
 bash tests/daily.sh
 bash tests/mpv.sh
+bash tests/game.sh
 python3 components/run7/tests/local-tools.py
 
 cmake -S components/run7 -B "$work/run7" -G Ninja -DRUN7_TESTS=ON \

@@ -163,8 +163,21 @@ switch pages, and **Home** and **End** select the first and last gadgets.
 
 ## Games
 
-Win7Nux does not touch games. Full screen games may tear (lowest latency, VRR friendly). The Aero
-effects only work on desktop windows.
+`win7nux game on` is this session's maximum-performance plan: it sets the CPU governor and energy
+preference to performance (through power-profiles-daemon when present, otherwise directly) and drops
+swappiness, saving what was there before; `win7nux game off` puts it all back. `win7nux game status`
+shows the current values, and `win7nux game install` installs GameMode and the persistent
+tunings (installed with Win7Nux itself): a higher `vm.max_map_count`, `vm.page-cluster=0` and raised
+file limits in `/etc/sysctl.d` and `/etc/security/limits.d`, plus a system `/etc/gamemode.ini`
+(performance governor, renice, IO priority, split-lock mitigation off while a game runs).
+
+In Steam, launch games with `gamemoderun %command%` — GameMode applies its optimizations only while
+the game runs and restores the system afterwards. MangoHud is optional (`sudo pacman -S mangohud`);
+with it installed, `mangohud gamemoderun %command%` adds the overlay.
+Several games at once is fine; GameMode counts them. Nothing here overclocks the GPU.
+
+Full screen games may tear (lowest latency, VRR friendly). The Aero effects only work on desktop
+windows.
 
 ## Updates take care of themselves
 
@@ -193,6 +206,7 @@ effects only work on desktop windows.
 | `win7nux mpv import [FILE]` | Imports classic WMP controls from a local Windows resource file. Use `win7nux mpv off` to disable the theme. |
 | `win7nux daily` | Checks everyday apps, file associations and disk space. Use `win7nux daily install files media desktop` for the core applications. |
 | `win7nux profile daily\|light` | applies the Daily or Light profile |
+| `win7nux game [on\|off\|status\|install]` | maximum-performance game mode for this session; `install` adds GameMode (MangoHud is optional) |
 | `win7nux widgets export\|import FILE` | saves or applies Win7Nux gadget settings |
 | `win7nux uninstall` | removes everything and restores your previous settings |
 

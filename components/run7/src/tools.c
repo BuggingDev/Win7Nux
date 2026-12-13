@@ -90,6 +90,8 @@ struct Call
     bool local;          // what it gives Gemini comes from this computer
     bool preview;
     bool offline;
+    char *into;          // subfolder of folder the items belong in, or NULL
+    bool into_missing;   // into does not exist yet: preview counts a fresh folder, creation makes it
     gint work_done, work_total;
     char *app_file, *app_name, *app_icon;  // the program launch_app starts or uninstall_app looks up
     char *app_exec;
@@ -146,6 +148,7 @@ static void call_free(Call *c)
         json_object_unref(c->result);
     g_clear_pointer(&c->job, json_object_unref);
     g_free(c->text);
+    g_free(c->into);
     g_free(c->folder);
     g_free(c->source);
     g_free(c->app_file);
@@ -888,7 +891,18 @@ static bool stage_files(Call *c)
 static void create_files_worker(GTask *task, gpointer source, gpointer data, GCancellable *cancel)
 {
     Call *c = data;
-    int dir = open(c->folder, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    // Items belong in the subfolder named by into when there is one; it is
+    // made now, at creation time, never by a preview the user may decline.
+    g_autofree char *effective = c->into ? g_build_filename(c->folder, c->into, NULL) : g_strdup(c->folder);
+    if (c->into && c->into_missing && !c->preview && g_mkdir_with_parents(effective, 0755) != 0 && errno != EEXIST)
+    {
+        int error = errno;
+        g_task_return_new_error(task, G_IO_ERROR, g_io_error_from_errno(error), "Could not create the new folder: %s", g_strerror(error));
+        return;
+    }
+    // A preview of a folder that will be made fresh counts in its parent;
+    // the folder itself is only opened once creation has made it.
+    int dir = open(c->into && c->into_missing && c->preview ? c->folder : effective, O_PATH | O_DIRECTORY | O_CLOEXEC);
     if (dir < 0)
     {
         int error = errno;
@@ -917,13 +931,16 @@ static void create_files_worker(GTask *task, gpointer source, gpointer data, GCa
     guint created = 0, skipped = 0;
     int error = 0;
     bool staged = false;
-    g_autoptr(JsonObject) operation = c->preview ? NULL : file_history_begin("create", c->folder);
+    g_autoptr(JsonObject) operation = c->preview ? NULL : file_history_begin("create", effective);
     g_atomic_int_set(&c->work_total, c->index);
     for (int n = 1; created < c->index && n <= MAX_FILE_NAME_TRIES && !g_cancellable_is_cancelled(cancel); ++n)
     {
         g_autofree char *name = n == 1 ? g_strdup(c->text) : numbered(c->text, n, folders);
         int status;
-        if (c->preview)
+        if (c->preview && c->into_missing)
+            // A folder that will be made fresh holds none of these names yet
+            status = strlen(name) <= (size_t)NAME_MAX ? 0 : (errno = ENAMETOOLONG, -1);
+        else if (c->preview)
         {
             struct stat st;
             status = fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW);
@@ -973,7 +990,7 @@ static void create_files_worker(GTask *task, gpointer source, gpointer data, GCa
             struct stat st;
             if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) == 0)
             {
-                g_autofree char *path = g_build_filename(c->folder, name, NULL);
+                g_autofree char *path = g_build_filename(effective, name, NULL);
                 file_history_record(operation, path, NULL, &st, true);
             }
         }
@@ -992,7 +1009,7 @@ static void create_files_worker(GTask *task, gpointer source, gpointer data, GCa
     else
         file_history_save(operation, result);
     json_object_set_int_member(result, "existing_names_skipped", skipped);
-    json_object_set_string_member(result, "folder", c->folder);
+    json_object_set_string_member(result, "folder", effective);
     json_object_set_string_member(result, "kind", c->source);
     json_object_set_array_member(result, "first_names", names);
     if (last)
@@ -1009,7 +1026,7 @@ static void create_files_worker(GTask *task, gpointer source, gpointer data, GCa
             json_object_set_string_member(retry, "kind", c->source);
             json_object_set_string_member(retry, "contents", contents);
             json_object_set_int_member(retry, "count", c->index - created);
-            json_object_set_string_member(retry, "folder", c->folder);
+            json_object_set_string_member(retry, "folder", effective);
             json_object_set_object_member(result, "retry", retry);
         }
     }
@@ -1053,7 +1070,7 @@ static void file_task_done(GObject *source, GAsyncResult *async, gpointer data)
         guint count = (guint)json_object_get_int_member(result, "available");
         g_autofree char *title = g_strdup_printf(strcmp(c->source, "folder") == 0 ?
             T("Create %u folders?") : T("Create %u files?"), count);
-        g_autofree char *folder = danger_display_path(c->folder);
+        g_autofree char *folder = danger_display_path(string_member(result, "folder", c->folder));
         g_autofree char *first = danger_display_path(string_at(array_member(result, "first_names"), 0, ""));
         g_autofree char *last = danger_display_path(string_member(result, "last_name", ""));
         g_autofree char *detail = g_strdup_printf("%s\n%s … %s", folder, first, last);
@@ -1067,7 +1084,7 @@ static void file_task_done(GObject *source, GAsyncResult *async, gpointer data)
         if (created)
         {
             const char *format = strcmp(c->source, "folder") == 0 ? T("Created %u folders in %s") : T("Created %u files in %s");
-            g_autofree char *line = g_strdup_printf(format, created, c->folder);
+            g_autofree char *line = g_strdup_printf(format, created, string_member(result, "folder", c->folder));
             handler->activity(line, "document-new", handler_data);
         }
     }
@@ -1166,6 +1183,23 @@ static void tool_create_files(Call *c)
     }
     c->source = g_strdup(kind);
     c->preview = bool_member(c->args, "preview", false) || c->index > 1 || c->offline;
+    const char *into = string_member(c->args, "into", "");
+    if (*into)
+    {
+        if (!basename_ok(into))
+        {
+            fail(c, "Give the new folder as a name without a path.");
+            return;
+        }
+        c->into = g_strdup(into);
+        g_autofree char *sub = g_build_filename(c->folder, into, NULL);
+        if (!g_file_test(sub, G_FILE_TEST_IS_DIR) && g_file_test(sub, G_FILE_TEST_EXISTS))
+        {
+            fail(c, "A file with that name is in the way of the new folder.");
+            return;
+        }
+        c->into_missing = !g_file_test(sub, G_FILE_TEST_IS_DIR);
+    }
     c->local = true;
     start_file_task(c, create_files_worker);
 }
@@ -5928,10 +5962,13 @@ JsonArray *tools_declarations(void)
     ADD("create_files",
         "Creates one batch of files or folders, all with free numbered names. Existing data is preserved. "
         "For example, sa.txt and count 52 makes sa.txt through sa (52).txt if those names are free. "
-        "Bulk creation shows a count and destination for confirmation. Returns the number created and sample names.",
+        "Bulk creation shows a count and destination for confirmation. Returns the number created and sample names. "
+        "For files inside a folder you just created, pass that folder's name as into with folder set to its parent; "
+        "never put the files in the parent folder itself.",
         PARAMS({ "name", "string", "Name including any extension, with no folder in it", true },
                { "count", "integer", "How many items to make, 1 to 10000; default 1", false },
                { "folder", "string", "Existing destination; current Explorer folder or home if omitted", false },
+               { "into", "string", "Subfolder inside folder to create if needed and put the items in, plain name only", false },
                { "kind", "string", "file (default) or folder", false },
                { "contents", "string", "Optional UTF-8 text for every new file", false },
                { "preview", "boolean", "List currently available names and counts without creating anything", false }));

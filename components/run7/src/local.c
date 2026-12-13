@@ -109,7 +109,7 @@ LocalAction *local_action_parse(const char *text)
     // interpreted as a shell command.
     static const struct
     {
-        const char *pattern, *tool, *title, *first, *second;
+        const char *pattern, *tool, *title, *first, *second, *third, *kind;
     } forms[] = {
         { "^(?:run7 ayarlarını dışa aktar|export run7 settings)\\s+(.+)$",
           "settings_export", "Export Run7 settings", "path", NULL },
@@ -117,10 +117,18 @@ LocalAction *local_action_parse(const char *text)
           "settings_import", "Import Run7 settings", "path", NULL },
         { "^(yer imleri|tarayıcı geçmişi|tarayıcı indirmeleri|paylaşılan sayfalarda ara|find bookmarks|browser history|browser downloads|search shared pages)(?:\\s+(.+))?$",
           "browser_catalog", "Search browser collections", "section", "query" },
+        { "^(.+?)\\s+klasörü\\s+oluştur\\s+ve\\s+içine\\s+([0-9]{1,5})\\s+(?:tane\\s+)?(.+?)\\s+(?:dosyası\\s+)?oluştur$",
+          "create_files", "Create files in a new folder", "into", "count", "name" },
+        { "^create\\s+(?:a\\s+|the\\s+)?(?:new\\s+)?folder\\s+(?:called\\s+|named\\s+)?(.+?)\\s+and\\s+(?:put|create)\\s+([0-9]{1,5})\\s+(.+?)(?:\\s+files?)?\\s+inside\\s+it$",
+          "create_files", "Create files in a new folder", "into", "count", "name" },
         { "^(?:burada\\s+)?([0-9]{1,5})\\s+(?:tane\\s+)?(.+?)\\s+(?:dosyası\\s+)?oluştur$",
           "create_files", "Create files", "count", "name" },
         { "^create\\s+([0-9]{1,5})\\s+(.+?)(?:\\s+files?)?(?:\\s+here)?$",
           "create_files", "Create files", "count", "name" },
+        { "^(?:yeni\\s+)?(.+?)\\s+klasör(?:ü)?\\s+oluştur$",
+          "create_files", "Create folder", "name", NULL, NULL, "folder" },
+        { "^(?:create|make)(?:\\s+a)?(?:\\s+new)?\\s+folder\\s+(?:called\\s+|named\\s+)?(.+)$",
+          "create_files", "Create folder", "name", NULL, NULL, "folder" },
         { "^son\\s+([0-9]{1,3})\\s+günde\\s+indirdiğim\\s+(pdf)[’']?leri\\s+bul$",
           "find_files", "Find recent downloads", "days", "query" },
         { "^son\\s+([0-9]{1,3})\\s+günde(?:ki)?\\s+pdf[’']?lerde\\s+(.+?)\\s+ara$",
@@ -185,7 +193,7 @@ LocalAction *local_action_parse(const char *text)
         if (!g_regex_match(regex[i], input, 0, &match))
             continue;
         LocalAction *action = action_new(forms[i].tool, forms[i].title);
-        const char *keys[] = {forms[i].first, forms[i].second};
+        const char *keys[] = {forms[i].first, forms[i].second, forms[i].third};
         for (guint j = 0; j < G_N_ELEMENTS(keys) && keys[j]; ++j)
         {
             g_autofree char *value = g_match_info_fetch(match, j + 1);
@@ -211,6 +219,48 @@ LocalAction *local_action_parse(const char *text)
         if (g_str_equal(action->tool, "transfer_files"))
             json_object_set_string_member(action->args, "action",
                 g_str_has_suffix(folded, "kopyala") || g_str_has_prefix(folded, "copy matching ") ? "copy" : "move");
+        if (g_str_equal(action->tool, "create_files"))
+        {
+            if (forms[i].kind)
+                json_object_set_string_member(action->args, "kind", forms[i].kind);
+            if (!json_object_has_member(action->args, "count"))
+                json_object_set_int_member(action->args, "count", 1);
+            // "1 tane Test klasör oluştur" and "create 1 folder Test" say the
+            // kind inside the name; without that the folder word would become
+            // a file name. A combined command already names its folder in into.
+            const char *name = json_object_get_string_member(action->args, "name");
+            if (name && !json_object_has_member(action->args, "into") &&
+                !json_object_has_member(action->args, "kind"))
+            {
+                g_autofree char *folded_name = g_utf8_casefold(name, -1);
+                static const char *suffixes[] = { " klasörü", " klasör" };
+                for (guint s = 0; s < G_N_ELEMENTS(suffixes); ++s)
+                {
+                    if (g_str_has_suffix(folded_name, suffixes[s]) &&
+                        strlen(name) > strlen(suffixes[s]))
+                    {
+                        g_autofree char *trimmed = g_strndup(name, strlen(name) - strlen(suffixes[s]));
+                        json_object_set_string_member(action->args, "name", trimmed);
+                        json_object_set_string_member(action->args, "kind", "folder");
+                        break;
+                    }
+                }
+                if (!json_object_has_member(action->args, "kind"))
+                {
+                    static const char *prefixes[] = { "folders ", "folder " };
+                    for (guint s = 0; s < G_N_ELEMENTS(prefixes); ++s)
+                    {
+                        if (g_str_has_prefix(folded_name, prefixes[s]) &&
+                            strlen(name) > strlen(prefixes[s]))
+                        {
+                            json_object_set_string_member(action->args, "name", name + strlen(prefixes[s]));
+                            json_object_set_string_member(action->args, "kind", "folder");
+                            break;
+                        }
+                    }
+                }
+            }
+        }
         if (g_str_equal(action->tool, "find_content"))
         {
             bool recent = json_object_has_member(action->args, "days");

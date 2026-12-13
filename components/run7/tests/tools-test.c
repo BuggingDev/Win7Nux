@@ -573,6 +573,40 @@ static void local_actions(const char *home)
         check(o && json_object_get_int_member(o, "created") == 52 && t.asked && there(home, "offline/sa (52).txt"),
             "a Turkish bulk command finishes on the local tool path");
     }
+    g_autoptr(LocalAction) nested = local_action_parse("Test klasörü oluştur ve içine 100 tane dosya oluştur");
+    check(nested && g_str_equal(nested->tool, "create_files") &&
+        g_str_equal(string_member(nested->args, "into", ""), "Test") &&
+        json_object_get_int_member(nested->args, "count") == 100 &&
+        g_str_equal(string_member(nested->args, "name", ""), "dosya"),
+        "a folder plus files command names the folder, count and file name");
+    if (nested)
+    {
+        json_object_set_string_member(nested->args, "folder", "offline");
+        JsonObject *o = call_args(nested->tool, nested->args, ALLOW, true);
+        check(o && json_object_get_int_member(o, "created") == 100 && there(home, "offline/Test/dosya (100)") &&
+            !there(home, "offline/dosya"), "the files land inside the new folder, not outside it");
+    }
+    g_autoptr(LocalAction) folderonly = local_action_parse("Deneme klasörü oluştur");
+    check(folderonly && g_str_equal(string_member(folderonly->args, "kind", ""), "folder") &&
+        g_str_equal(string_member(folderonly->args, "name", ""), "Deneme") &&
+        json_object_get_int_member(folderonly->args, "count") == 1,
+        "a folder command alone makes a folder, not a file");
+    if (folderonly)
+    {
+        json_object_set_string_member(folderonly->args, "folder", "offline");
+        JsonObject *o = call_args(folderonly->tool, folderonly->args, ALLOW, true);
+        check(o && json_object_get_int_member(o, "created") == 1 && there(home, "offline/Deneme"),
+            "the folder command creates the folder in place");
+    }
+    g_autoptr(LocalAction) counted = local_action_parse("1 tane Sayaç klasör oluştur");
+    check(counted && g_str_equal(string_member(counted->args, "kind", ""), "folder") &&
+        g_str_equal(string_member(counted->args, "name", ""), "Sayaç"),
+        "a counted folder command trims the folder word from the name");
+    g_autoptr(LocalAction) english = local_action_parse("create folder Reports and put 3 notes inside it");
+    check(english && g_str_equal(string_member(english->args, "into", ""), "Reports") &&
+        json_object_get_int_member(english->args, "count") == 3 &&
+        g_str_equal(string_member(english->args, "name", ""), "notes"),
+        "the English folder plus files command parses the same way");
     g_autoptr(LocalAction) recent = local_action_parse("Son 7 günde indirdiğim PDF’leri bul");
     check(recent && json_object_get_int_member(recent->args, "days") == 7, "the Turkish downloads query sets the date filter");
     g_autoptr(LocalAction) actions = local_action_parse("Seçili görselleri 1280 piksele küçült");
@@ -1067,6 +1101,13 @@ int main(int argc, char **argv)
     check(o && !has_error(o) && json_object_get_int_member(o, "created") == 2
               && there(home, "batch/Notes") && there(home, "batch/Notes (2)"),
           "the batch tool creates directories");
+    o = call("create_files", "{\"name\":\"n.txt\",\"count\":3,\"folder\":\"batch\",\"into\":\"Sub\",\"preview\":true}", NO_CARD);
+    check(o && !has_error(o) && json_object_get_int_member(o, "available") == 3 && !there(home, "batch/Sub"),
+          "a preview into a new subfolder counts a fresh folder and creates nothing");
+    o = call("create_files", "{\"name\":\"n.txt\",\"count\":3,\"folder\":\"batch\",\"into\":\"Sub\"}", ALLOW);
+    check(o && !has_error(o) && json_object_get_int_member(o, "created") == 3 &&
+              there(home, "batch/Sub/n.txt") && there(home, "batch/Sub/n (3).txt") && !there(home, "batch/n.txt"),
+          "files are created inside the named subfolder");
 
     put(home, "scan/sub/Özet.PDF", "report");
     put(home, "scan/large.bin", "The largest test fixture");

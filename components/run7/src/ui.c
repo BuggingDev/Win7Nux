@@ -1960,7 +1960,7 @@ static void submit_action(const char *text)
     }
     if (g_str_equal(action->tool, "local_help"))
     {
-        chat_add_note(T("create 52 sa.txt here\nzip selection\nrename selection holiday-001.jpg\nresize selection 1280\n"
+        chat_add_note(T("create 52 sa.txt here\nTest klasörü oluştur ve içine 100 tane dosya oluştur\nzip selection\nrename selection holiday-001.jpg\nresize selection 1280\n"
             "merge pdf selection\nread text from screen\nsummarize this tab\nfind tabs example\ncompare extensions uBlock Origin, Privacy Badger\n"
             "save workspace Win7Nux | ~/projects/Win7Nux | https://github.com/BuggingDev/Win7Nux\nopen workspace Win7Nux\n"
             "search contents warranty | ~/Downloads\nsave workflow Invoices | pdf 30 invoice | ~ | merge Invoices.pdf | open\n"

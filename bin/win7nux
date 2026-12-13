@@ -25,6 +25,7 @@ win7nux $(cat "$W7N_PREFIX/VERSION" 2>/dev/null)
   win7nux daily [check|install]  $(t 'check daily apps or install selected groups' 'günlük uygulamaları denetle veya seçilen grupları kur')
   win7nux profile [daily|light]  $(t 'switch the desktop profile' 'masaüstü profilini değiştir')
   win7nux game [on|off|status|install]  $(t 'maximum-performance game mode for this session' 'bu oturum için maksimum performans oyun modu')
+  win7nux dikte [install|status]      $(t 'install Dikte voice dictation (installed by default)' 'Dikte sesle yazmayı kur (varsayılan olarak kurulur)')
   win7nux widgets export FILE    $(t 'save Win7Nux gadget settings' 'Win7Nux araç ayarlarını kaydet')
   win7nux widgets import FILE    $(t 'apply saved Win7Nux gadget settings' 'kaydedilen Win7Nux araç ayarlarını uygula')
   win7nux rebuild                $(t 'rebuild AeroThemePlasma from the latest sources' 'AeroThemePlasma'"'"'yı en yeni kaynaktan yeniden derle')
@@ -128,6 +129,9 @@ case "$cmd" in
         ;;
     game)
         exec "$W7N_PREFIX/game.sh" "$@"
+        ;;
+    dikte)
+        exec "$W7N_PREFIX/dikte.sh" "$@"
         ;;
     widgets)
         not_root

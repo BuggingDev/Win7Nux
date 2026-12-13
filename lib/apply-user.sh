@@ -293,6 +293,14 @@ if [ "${1:-}" = waterfox ] && [ -x "$WATERFOX_DIR/waterfox" ]; then
     fi
 fi
 
+# ---------------------------------------------------------- Dikte
+# Voice dictation belongs to the default desktop (Explorer's search box
+# dictates through it). Best effort: no network must not fail the install.
+if ! command -v dikte >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/dikte" ]; then
+    bash "$HERE/dikte.sh" install ||
+        warn "$(t 'Dikte: not installed; voice typing will need it or whisper.cpp. Later: win7nux dikte install' 'Dikte: kurulmadı; sesle yazma için o ya da whisper.cpp gerekir. Sonra: win7nux dikte install')"
+fi
+
 # ---------------------------------------------------------- first run
 # AeroThemePlasma's wizard would otherwise start at the first login.
 kw --file aerothemeplasmarc --group OOTB --key wizardRun true

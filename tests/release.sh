@@ -14,6 +14,7 @@ bash tests/maintenance.sh
 bash tests/daily.sh
 bash tests/mpv.sh
 bash tests/game.sh
+bash tests/dikte.sh
 python3 components/run7/tests/local-tools.py
 
 cmake -S components/run7 -B "$work/run7" -G Ninja -DRUN7_TESTS=ON \

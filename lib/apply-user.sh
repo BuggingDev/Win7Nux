@@ -148,6 +148,29 @@ fi
 # The behaviours KWin lacks come from Win7Nux's KWin script.
 kw --file kwinrc --group Plugins --key win7nux-keysEnabled true
 kw --file kwinrc --group Plugins --key win7nux-snapEnabled true
+# The panel clock the way Windows 7 shows it: AM/PM with a full year in the
+# popup date (the locale default closes the year to two digits). Both clock
+# applets get both key spellings; each reads its own.
+for appletsrc in "$CFG/plasma-org.kde.plasma.desktop-appletsrc" "$CFG/plasma-io.gitgud.wackyideas.desktop-appletsrc"; do
+    [ -f "$appletsrc" ] || continue
+    header=$(awk '/^\[/ { h=$0 } /^plugin=.*digitalclock/ { print h; exit }' "$appletsrc" 2>/dev/null |
+        sed 's/^\[//; s/\]$//; s/\]\[/|/g')
+    [ -n "$header" ] || continue
+    args=()
+    IFS='|' read -ra parts <<<"$header"
+    for part in "${parts[@]}"; do args+=(--group "$part"); done
+    case "${LANG:-}" in
+        tr*) time_format='HH:mm'; date_format='d.MM.yyyy' ;;
+        *) time_format='h:mm tt'; date_format='M/d/yyyy' ;;
+    esac
+    base=$(basename "$appletsrc")
+    kw --file "$base" "${args[@]}" --group Configuration --key useCustomTimeFormat true
+    kw --file "$base" "${args[@]}" --group Configuration --key customTimeFormat "$time_format"
+    kw --file "$base" "${args[@]}" --group Configuration --key useCustomDateFormat true
+    kw --file "$base" "${args[@]}" --group Configuration --key customDateFormat "$date_format"
+    kw --file "$base" "${args[@]}" --group Configuration --key dateFormat customDate
+    kw --file "$base" "${args[@]}" --group Configuration --key customFormat "$date_format"
+done
 # Windows 10's virtual desktops: Ctrl+Win+D adds one, Ctrl+Win+F4 closes it
 # (Win7Nux's KWin script), Ctrl+Win+Left/Right go to the next one and, as in
 # Windows, stop at the first and the last
